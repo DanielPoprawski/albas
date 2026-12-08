@@ -3,8 +3,31 @@ import * as React from 'react';
 
 import { cn } from '@/lib/utils';
 
-function Dialog({ ...props }: React.ComponentProps<typeof DialogPrimitive.Root>) {
-  return <DialogPrimitive.Root data-slot="dialog" {...props} />;
+/**
+ * Radix's Root, plus the Android hardware back button: a history entry is
+ * pushed while the dialog is open — `WryActivity` only intercepts back when
+ * the WebView can go back, so with nothing on the stack it exited the app —
+ * and popping it (back) closes the dialog. Closing any other way pops the
+ * entry again so the stack stays balanced.
+ */
+function Dialog({ open, onOpenChange, ...props }: React.ComponentProps<typeof DialogPrimitive.Root>) {
+  const change = React.useRef(onOpenChange);
+  change.current = onOpenChange;
+  React.useEffect(() => {
+    if (!open) return;
+    let popped = false;
+    const onPop = () => {
+      popped = true;
+      change.current?.(false);
+    };
+    window.history.pushState({ albasModal: true }, '');
+    window.addEventListener('popstate', onPop);
+    return () => {
+      window.removeEventListener('popstate', onPop);
+      if (!popped) window.history.back();
+    };
+  }, [open]);
+  return <DialogPrimitive.Root data-slot="dialog" open={open} onOpenChange={onOpenChange} {...props} />;
 }
 
 function DialogPortal({ ...props }: React.ComponentProps<typeof DialogPrimitive.Portal>) {
@@ -41,19 +64,30 @@ const DialogOverlay = React.forwardRef<
 /**
  * A small confirm/pick dialog: a centred `surface` card with the modal
  * shadow, laid out as a plain block (each caller stacks its own children
- * with margins). Width belongs to the call site — `max-w-[min(22rem,…)]` —
- * because the `sm:max-w-lg` shadcn ships resolves to this app's 2.5rem
- * `--spacing-lg`. No close button: every dialog here offers its own
- * Cancel, and the scrim and Escape close it as well.
+ * with margins). Width belongs to the call site — `max-w-[min(22rem,…)]`.
+ * No close button: every dialog here offers its own Cancel, and the scrim
+ * and Escape close it as well.
+ *
+ * `sheet` is the Add/Edit modal's shape instead: a wide card near the top on
+ * the desktop whose column scrolls, a full-screen sheet below the phone
+ * breakpoint. Children bring their own padding.
  */
-function DialogContent({ className, children, ...props }: React.ComponentProps<typeof DialogPrimitive.Content>) {
+function DialogContent({
+  className,
+  children,
+  sheet = false,
+  ...props
+}: React.ComponentProps<typeof DialogPrimitive.Content> & { sheet?: boolean }) {
   return (
     <DialogPortal data-slot="dialog-portal">
       <DialogOverlay />
       <DialogPrimitive.Content
         data-slot="dialog-content"
         className={cn(
-          'fixed top-[50%] left-[50%] z-50 block w-full max-w-[calc(100%-2rem)] translate-x-[-50%] translate-y-[-50%] border border-line bg-surface p-md text-ink shadow-modal data-[state=open]:animate-[pop_200ms_ease-out_both] data-[state=closed]:animate-[pop_150ms_ease-in_reverse_both] motion-reduce:animate-none',
+          'fixed z-50 border border-line bg-surface text-ink shadow-modal data-[state=open]:animate-[pop_200ms_ease-out_both] data-[state=closed]:animate-[pop_150ms_ease-in_reverse_both] motion-reduce:animate-none',
+          sheet
+            ? 'top-[6vh] left-1/2 flex max-h-[88dvh] w-[52rem] max-w-[calc(100%-3rem)] -translate-x-1/2 flex-col overflow-y-auto max-md:inset-0 max-md:h-dvh max-md:max-h-none max-md:w-full max-md:max-w-none max-md:translate-x-0 max-md:border-0'
+            : 'top-[50%] left-[50%] block w-full max-w-[calc(100%-2rem)] translate-x-[-50%] translate-y-[-50%] p-md',
           className,
         )}
         {...props}

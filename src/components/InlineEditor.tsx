@@ -4,8 +4,9 @@ import { useApp } from '../context/AppContext';
 import { bySort, GENERAL, isHabit, isRepeating, movedEnd } from '../seedLogic';
 import type { ColorKey, Routine, Seed } from '../types';
 import { DateField } from './forms/DateField';
-import { ColorPopover, Select } from './forms/shared';
+import { ColorPopover } from './forms/shared';
 import { ROUTINE_OPTIONS } from './habits/habitModel';
+import { Select } from './ui/select';
 import { StarButton } from './ui/star';
 import { Dot } from './ui/tag';
 

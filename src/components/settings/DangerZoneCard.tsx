@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { errorMessage } from '@/lib/utils';
 import { useApp } from '../../context/AppContext';
 import * as ipc from '../../ipc';
+import { apiError, apiRequest } from '../../syncServer';
 import { FormMessage } from '../ui/field';
 import { Card } from './shared';
 
@@ -131,7 +132,11 @@ function DeleteAccount({ enabled, onDeleted }: { enabled: boolean; onDeleted: ()
     setBusy(true);
     setError(null);
     try {
-      await ipc.accountDelete(password);
+      // Re-verified with the password; the account and every token on it are
+      // gone once this succeeds, so the local sign-out that follows only clears.
+      const res = await apiRequest('DELETE', '/account', { password });
+      if (res.status < 200 || res.status >= 300) throw new Error(apiError(res, 'Could not delete the account.'));
+      await ipc.syncSignOut();
       setPassword('');
       setExpanded(false);
       await onDeleted();

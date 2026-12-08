@@ -232,14 +232,14 @@ source of truth that silently drifts from what is actually deployed.
 ### Known gaps
 
 - To-do reminders fire at the to-do's `time` (09:00 when unset) on a due day, on the app's five-minute
-  poll — so up to five minutes late. The habits route is unpersisted (`ActiveView` has no name for it).
+  poll — so up to five minutes late.
 - Settings' display name is read-only.
 - `Seed` has no `location`; the modal stores it as a `Location: …` first paragraph of the notes
   and `splitLocation()` reads it back on edit. Starter lists seed only on a fresh, signed-out install.
 - Push 2FA is wanted but unbuilt (device registration, a push channel, pending state).
 - Linking an existing account to Google needs an authenticated Settings action.
-- The v10 migration copies the old tables into `seeds`/`done`/`lists`/`tags` and leaves them in place;
-  every device must move to v10 together (an older build parks its pull watermark on the new tables).
+- A database below schema v10 (Albas before 1.11, September 2026) is refused with a message: the migration
+  ladder was retired in 1.14, so such a file must be opened with 1.13 once first.
 - Server limits: unbounded tombstones, in-memory ceremony maps (`passkey::Pending`,
   `google::Pending`; `app_sessions` is capped at 1000), a single `Mutex<Connection>`.
 - Direction: local-only stays free and complete offline; sync is the paid part. Payloads are

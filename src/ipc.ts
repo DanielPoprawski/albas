@@ -13,7 +13,7 @@
  * matching Rust signature reads snake_case (e.g. `key_id` -> `keyId`).
  */
 
-import type { List, RawSharedRow, Seed, ShareGrant, Tag } from './types';
+import type { AppData, List, RawSharedRow, Seed, Tag } from './types';
 
 async function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   const { invoke: tauriInvoke } = await import('@tauri-apps/api/core');
@@ -24,18 +24,10 @@ async function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T
 // store
 // ---------------------------------------------------------------------------
 
-/** Mirrors Rust's `AppData` (`db.rs`) — the whole-DB snapshot `load_state` returns. */
-export interface AppDataState {
-  seeds: Seed[];
-  lists: List[];
-  tags: Tag[];
-  settings: Record<string, string>;
-}
-
 /** Settings › Danger zone wipes: events, one-off to-dos, or habits. */
 export type WipeKind = 'events' | 'todos' | 'habits';
 
-export function loadState(): Promise<AppDataState> {
+export function loadState(): Promise<AppData> {
   return invoke('load_state');
 }
 
@@ -190,20 +182,6 @@ export function syncApi(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string,
   return invoke('sync_api', { method, path, body: body ?? null });
 }
 
-export interface SharesRes {
-  outgoing: ShareGrant[];
-  incoming: ShareGrant[];
-}
-
-export function sharesList(): Promise<SharesRes> {
-  return invoke('shares_list');
-}
-
-/** Grants (`true`) or revokes everything — seeds, done rows, lists and tags — to one account. */
-export function sharesSet(name: string, granted: boolean): Promise<void> {
-  return invoke('shares_set', { name, granted });
-}
-
 export function syncSignOut(): Promise<void> {
   return invoke('sync_sign_out');
 }
@@ -214,11 +192,6 @@ export function syncSignOut(): Promise<void> {
  */
 export function syncConnectToken(url: string, token: string): Promise<void> {
   return invoke('sync_connect_token', { url, token });
-}
-
-/** Deletes the signed-in account server-side and clears local session state. */
-export function accountDelete(password: string): Promise<void> {
-  return invoke('account_delete', { password });
 }
 
 /**

@@ -4,20 +4,11 @@ import { cn } from '@/lib/utils';
 import { Icon } from './icon';
 
 /*
- * Radix Select, skinned from the theme tokens: a `field-input`-shaped
- * trigger (the wrapper in `forms/shared.tsx` adds that recipe), and a flat
+ * Radix Select, skinned from the theme tokens: a `field-input`-shaped trigger and a flat
  * `surface`/`line` listbox with the app's `pop` keyframes. No stock shadcn
  * vocabulary (`input`, `popover`, `muted-foreground`) — every colour here is
  * one the rest of the app paints with.
  */
-
-function Select({ ...props }: React.ComponentProps<typeof SelectPrimitive.Root>) {
-  return <SelectPrimitive.Root data-slot="select" {...props} />;
-}
-
-function SelectValue({ ...props }: React.ComponentProps<typeof SelectPrimitive.Value>) {
-  return <SelectPrimitive.Value data-slot="select-value" {...props} />;
-}
 
 function SelectTrigger({ className, children, ...props }: React.ComponentProps<typeof SelectPrimitive.Trigger>) {
   return (
@@ -98,4 +89,30 @@ function SelectItem({ className, children, ...props }: React.ComponentProps<type
   );
 }
 
-export { Select, SelectContent, SelectItem, SelectTrigger, SelectValue };
+/** A themed Radix select with the native `<select>`'s props; the trigger is a `field-input`. */
+export function Select<T extends string>({
+  options,
+  value,
+  onChange,
+  className,
+}: {
+  options: { value: T; label: string }[];
+  value: T;
+  onChange: (v: T) => void;
+  className?: string;
+}) {
+  return (
+    <SelectPrimitive.Root value={value} onValueChange={(v) => onChange(v as T)}>
+      <SelectTrigger className={cn('field-input h-auto cursor-pointer', className)}>
+        <SelectPrimitive.Value data-slot="select-value" />
+      </SelectTrigger>
+      <SelectContent>
+        {options.map((opt) => (
+          <SelectItem key={opt.value} value={opt.value} className="text-sm">
+            {opt.label}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </SelectPrimitive.Root>
+  );
+}

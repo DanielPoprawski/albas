@@ -1,28 +1,21 @@
 import { useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import type { ReactNode } from 'react';
-import { cn } from '@/lib/utils';
+import { cn, onRowKey } from '@/lib/utils';
 import { COLOR_CLASSES } from '../../colors';
 import { useApp } from '../../context/AppContext';
-import { repeatLabel } from '../../seedLogic';
+import { parse, weekOf } from '../../dates';
 import type { RowClickResult } from '../bulk/useListSelection';
 import { Icon } from '../ui/icon';
-import { Dot, Tag } from '../ui/tag';
+import { Dot } from '../ui/tag';
 import { HabitStrip } from './HabitStrip';
-import { fallbackLabel, type HabitData, ROUTINE_OPTIONS } from './habitModel';
-
-const STAT_LABELS: [keyof Pick<HabitData, 'currentStreak' | 'bestStreak' | 'weeklyRate'>, string, string][] = [
-  ['currentStreak', 'Streak', ''],
-  ['bestStreak', 'Best', ''],
-  ['weeklyRate', 'Week', '%'],
-];
+import { cellsFor, type HabitData } from './habitModel';
 
 /**
- * One habit as a list row: a drag handle, today's check, identity, the last
- * four weeks as a strip, three numbers, and the chevron that opens its
- * drawer (`children`, rendered under the row so it moves with it). Below
- * `wide` (1100px) the stats and tag go so the name keeps its room; on a
- * phone the strip wraps onto its own line. Must sit in a `SortableContext`.
+ * One habit as a list row, the same on every surface: a drag handle, today's
+ * check, identity, this week's cells, and the chevron that opens its drawer
+ * (`children`, rendered under the row so it moves with it). Must sit in a
+ * `SortableContext`.
  */
 export function HabitRow({
   habit,
@@ -33,6 +26,7 @@ export function HabitRow({
   onRowClick,
   onContextMenu,
   draggable = true,
+  dense = false,
   children,
 }: {
   habit: HabitData;
@@ -43,8 +37,10 @@ export function HabitRow({
   /** Ctrl/Shift selection; a `'plain'` result means the click should open the drawer instead. */
   onRowClick?: (e: React.MouseEvent) => RowClickResult;
   onContextMenu?: (e: React.MouseEvent) => void;
-  /** Show the drag handle (pointless with a single habit). */
+  /** Show the drag handle (pointless with a single habit, or a finger). */
   draggable?: boolean;
+  /** A narrow column: smaller cells, and the row itself is the only way into the drawer. */
+  dense?: boolean;
   /** The open drawer. */
   children?: ReactNode;
 }) {
@@ -52,22 +48,14 @@ export function HabitRow({
   const { seed } = habit;
   const color = colorOf(seed);
   const icon = iconOf(seed);
-  const routine = ROUTINE_OPTIONS.find((o) => o.value === seed.routine);
   const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({
     id: seed.id,
   });
+  const cells = cellsFor(seed, weekOf(parse(today), firstDayOfWeek), firstDayOfWeek, today);
 
   const handleClick = (e: React.MouseEvent) => {
     const result = onRowClick ? onRowClick(e) : 'plain';
     if (result === 'plain') onToggleOpen();
-  };
-
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.target !== e.currentTarget) return;
-    if (e.key === 'Enter' || e.key === ' ') {
-      e.preventDefault();
-      onToggleOpen();
-    }
   };
 
   return (
@@ -84,10 +72,10 @@ export function HabitRow({
         data-open={open || undefined}
         data-selected={selected || undefined}
         onClick={handleClick}
-        onKeyDown={handleKeyDown}
+        onKeyDown={(e) => onRowKey(e, onToggleOpen)}
         onContextMenu={onContextMenu}
         className={cn(
-          'flex items-center gap-4 px-3 py-2 cursor-pointer transition-colors duration-150 hover:bg-surface-hover data-[open]:bg-surface-hover max-md:flex-wrap',
+          'flex items-center gap-3 px-3 py-2 cursor-pointer transition-colors duration-150 hover:bg-surface-hover data-[open]:bg-surface-hover',
           selected && 'bg-accent/10 data-[open]:bg-accent/15 ring-1 ring-inset ring-accent/30 border-l-2 border-accent',
         )}
       >
@@ -98,7 +86,7 @@ export function HabitRow({
             aria-label="Drag to reorder"
             title="Drag to reorder"
             onClick={(e) => e.stopPropagation()}
-            className="-ml-1 -mr-3 shrink-0 touch-none cursor-grab text-ink-muted hover:text-ink active:cursor-grabbing"
+            className="-ml-1 -mr-2 shrink-0 touch-none cursor-grab text-ink-muted hover:text-ink active:cursor-grabbing"
             {...attributes}
             {...listeners}
           >
@@ -127,66 +115,41 @@ export function HabitRow({
           />
         </button>
 
-        <div className="flex flex-col gap-1 min-w-0 max-w-md">
-          <div className="flex items-center gap-2 min-w-0">
-            {icon ? (
-              <Icon name={icon} size="micro" className={COLOR_CLASSES[color].text} />
-            ) : (
-              <Dot color={color} size={10} />
-            )}
-            <span className="font-heading text-sm font-bold text-ink truncate">{seed.title}</span>
-          </div>
-          <div className="flex items-center gap-2 min-w-0 overflow-hidden max-wide:hidden">
-            <Tag color={color} className="shrink-0">
-              {routine?.label ?? fallbackLabel(seed)}
-            </Tag>
-            <Tag className="shrink-0">{repeatLabel(seed, firstDayOfWeek)}</Tag>
-            {seed.reminders.length > 0 && (
-              <span className="flex items-center gap-1 text-xs text-ink-muted whitespace-nowrap">
-                <Icon name="notifications" size="micro" aria-label="Reminder" />
-                {seed.time ?? 'due days'}
-              </span>
-            )}
-          </div>
-        </div>
+        <span className="flex min-w-0 flex-1 items-center gap-2">
+          {icon ? (
+            <Icon name={icon} size="micro" className={COLOR_CLASSES[color].text} />
+          ) : (
+            <Dot color={color} size={10} />
+          )}
+          <span className="font-heading text-sm font-bold text-ink truncate">{seed.title}</span>
+        </span>
 
         <HabitStrip
           seed={seed}
-          cells={habit.strip}
+          cells={cells}
           color={color}
-          today={today}
-          cellClass="size-[1rem]"
-          className="flex-1 min-w-0 items-start max-md:basis-full max-md:order-last"
+          cellClass={dense ? 'size-3.5' : 'size-4'}
+          className="shrink-0"
         />
 
-        <div className="flex gap-3 w-[11.875rem] shrink-0 max-wide:hidden">
-          {STAT_LABELS.map(([key, label, suffix]) => (
-            <div key={key} className="flex flex-col">
-              <span className="font-heading text-base font-bold leading-[1.1] text-ink tabular-nums">
-                {habit[key]}
-                {suffix}
-              </span>
-              <span className="text-micro text-ink-muted">{label}</span>
-            </div>
-          ))}
-        </div>
-
-        <button
-          type="button"
-          aria-expanded={open}
-          aria-label={open ? 'Hide details' : 'Show details'}
-          onClick={(e) => {
-            e.stopPropagation();
-            onToggleOpen();
-          }}
-          className="size-7 shrink-0 flex items-center justify-center border border-transparent text-ink-muted transition-colors hover:text-ink hover:border-line hover:bg-subtle"
-        >
-          <Icon
-            name="expand_more"
-            size="micro"
-            className={cn('transition-transform duration-200', open && 'rotate-180')}
-          />
-        </button>
+        {!dense && (
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-label={open ? 'Hide details' : 'Show details'}
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleOpen();
+            }}
+            className="size-7 shrink-0 flex items-center justify-center border border-transparent text-ink-muted transition-colors hover:text-ink hover:border-line hover:bg-subtle"
+          >
+            <Icon
+              name="expand_more"
+              size="micro"
+              className={cn('transition-transform duration-200', open && 'rotate-180')}
+            />
+          </button>
+        )}
       </div>
       {children}
     </div>

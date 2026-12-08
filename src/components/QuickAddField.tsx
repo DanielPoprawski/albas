@@ -41,7 +41,7 @@ export function QuickAddField({
   className?: string;
   /**
    * `field` is the bordered input box. `row` restyles the same control as the
-   * last row of a bordered list (the Habits page): a dashed square where the
+   * last row of a bordered list (the habits block): a dashed square where the
    * row's checkbox would be, which turns solid accent while typing.
    */
   variant?: 'field' | 'row';

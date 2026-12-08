@@ -2,8 +2,9 @@ import { cn } from '@/lib/utils';
 import { monthPosition, parse, rotateWeek } from '../../dates';
 import { NTH_WORDS } from '../../seedLogic';
 import type { FirstDayOfWeek, Repeat, RepeatUnit } from '../../types';
+import { Select } from '../ui/select';
 import { DateField } from './DateField';
-import { CheckboxRow, inputClass, Select } from './shared';
+import { CheckboxRow, inputClass } from './shared';
 
 /**
  * The repeat rule as the form holds it: every branch's inputs live side by

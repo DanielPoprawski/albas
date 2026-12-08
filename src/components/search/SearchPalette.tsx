@@ -2,7 +2,7 @@ import { type KeyboardEvent, useCallback, useEffect, useLayoutEffect, useRef, us
 import { createPortal } from 'react-dom';
 import { cn } from '@/lib/utils';
 import { COLOR_CLASSES } from '../../colors';
-import { registerFocusTarget } from '../../shortcuts';
+import { setSearchOpener } from '../../shortcuts';
 import { AddModal } from '../AddModal';
 import { Icon } from '../ui/icon';
 import { EditPanel } from './EditPanel';
@@ -61,7 +61,7 @@ export function SearchPalette({
 
   // `/` and Ctrl+K are global shortcuts (shortcuts.ts); this registers where
   // they land while this palette is the one mounted for the active route.
-  useEffect(() => registerFocusTarget('search', openPalette), [openPalette]);
+  useEffect(() => setSearchOpener(openPalette), [openPalette]);
 
   // Centre on the trigger, re-measured on resize; the trigger's centre is the
   // palette's, clamped so it never leaves the viewport's margins.
@@ -143,7 +143,7 @@ export function SearchPalette({
   const regexChip =
     s.plan.mode === 'regex'
       ? s.plan.ok
-        ? { text: s.plan.reason === 'auto' ? 'regex · auto' : 'regex', live: true }
+        ? { text: 'regex', live: true }
         : { text: 'regex · incomplete', live: false }
       : null;
 

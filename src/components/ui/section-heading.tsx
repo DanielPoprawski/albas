@@ -3,14 +3,9 @@ import type { CSSProperties, ReactNode } from 'react';
 import { cn } from '@/lib/utils';
 
 /**
- * The uppercase micro-heading above a grouped list — a to-do category, the
- * dashboard's "Habits" / "Today's Tasks". Matches the `text-xs font-semibold` recipe
- * already shared by `TasksSection`/`HabitsSection` (0.75rem, tracking-wider,
- * uppercase); sites that draw a
- * bolder or differently-coloured heading (e.g. the dashboard's purple
- * section titles) pass a `className` override — `tracking-*`/`font-*`/
- * `text-*` utilities compose predictably over the base recipe regardless of
- * class order.
+ * The uppercase micro-heading above a grouped list — the Lists page's "Habits" /
+ * "Tasks". `tracking-*`/`font-*`/`text-*` utilities in `className` compose over
+ * the base recipe regardless of class order.
  */
 export function SectionHeading({
   count,

@@ -16,7 +16,7 @@
 //! Settings are deliberately *not* synced: they are device-local preferences
 //! (theme, layout, the endpoint itself) and some hold local-only markers.
 
-use crate::db::{self, Db};
+use crate::db::{self, Db, err, now_ms};
 use rusqlite::types::{Value as SqlValue, ValueRef};
 use rusqlite::{Connection, ToSql};
 use serde::{Deserialize, Serialize};
@@ -43,14 +43,6 @@ pub(crate) const URL_SETTING: &str = "__sync_url";
 /// The API lives under `/api` because the same origin also serves the sign-in
 /// portal (`web/`) — nginx strips the prefix, so the routes here are unchanged.
 pub(crate) const DEFAULT_URL: &str = "https://albas.danni-dev.com/api/sync";
-/// **No longer holds the real bearer token** — see `token_store.rs`, which
-/// moved the secret itself into the OS keyring (desktop) or a separate
-/// mobile-only settings key. This key now holds only a non-secret marker
-/// (`"1"` signed in, `""` signed out), kept under its old name so
-/// `AppContext.tsx`'s `signedIn = !!settings.__sync_token?.trim()` check
-/// (presence-only, never reads the value) keeps working unchanged. Nothing
-/// outside `token_store.rs` should read or write this key directly.
-pub(crate) const TOKEN_SETTING: &str = "__sync_token";
 /// Display name of the signed-in account (set by passkey login, cleared on
 /// sign-out). Purely informational — the token is the actual identity.
 pub(crate) const ACCOUNT_SETTING: &str = "__sync_account";
@@ -195,17 +187,6 @@ pub struct SyncStatus {
     pub url: Option<String>,
     pub account: Option<String>,
     pub last_sync: Option<String>,
-}
-
-fn err(e: impl std::fmt::Display) -> String {
-    e.to_string()
-}
-
-fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
 }
 
 fn val_to_json(v: ValueRef) -> serde_json::Value {
@@ -550,7 +531,8 @@ pub fn sync_status(db: tauri::State<Db>) -> Result<SyncStatus, String> {
     let url = db::read_setting(&conn, URL_SETTING)
         .filter(|s| !s.trim().is_empty())
         .or_else(|| Some(DEFAULT_URL.to_string()));
-    let token = db::read_setting(&conn, TOKEN_SETTING).filter(|s| !s.trim().is_empty());
+    let token = db::read_setting(&conn, crate::token_store::MARKER_SETTING)
+        .filter(|s| !s.trim().is_empty());
     Ok(SyncStatus {
         configured: url.is_some() && token.is_some(),
         url,
@@ -769,9 +751,6 @@ mod tests {
                 let conn = d.0.lock().unwrap();
                 db::write_setting(&conn, URL_SETTING, &url).unwrap();
             }
-            // The real token lives via `token_store`, not directly under
-            // `TOKEN_SETTING` any more (see `token_store.rs`) — `run()` reads
-            // it from there.
             crate::token_store::set(d, &token).unwrap();
         };
 

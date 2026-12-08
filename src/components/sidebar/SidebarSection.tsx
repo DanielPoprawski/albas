@@ -1,11 +1,12 @@
-import { type KeyboardEvent, type ReactNode, useState } from 'react';
-import { cn } from '@/lib/utils';
+import { type ReactNode, useState } from 'react';
+import { cn, onRowKey } from '@/lib/utils';
 import { COLOR_CLASSES, DEFAULT_COLOR } from '../../colors';
 import type { ColorKey } from '../../types';
 import { ColorPopover } from '../forms/shared';
 import { Icon } from '../ui/icon';
+import { AnchoredPopover } from '../ui/popover';
 import { Dot } from '../ui/tag';
-import { IconPopover, RowMenu } from './RowMenu';
+import { IconPicker, RowMenu } from './RowMenu';
 
 /** The tick box at the head of a row; `checked` fills it in. */
 const CHECK = 'flex size-3.5 shrink-0 items-center justify-center border border-line-strong text-xs text-accent';
@@ -15,15 +16,6 @@ const COUNT = 'text-xs text-ink-muted';
 const ROW = 'sidebar-item group w-full gap-2 text-left';
 /** The rename / new-name input: a `field-input` slimmed to the row's height. */
 const INLINE_INPUT = 'field-input min-w-0 flex-1 px-1 py-0 text-sm leading-5';
-
-/** Enter/Space on a `role="button"` div, but only when the div itself is what has focus. */
-function onRowKey(e: KeyboardEvent<HTMLDivElement>, action: () => void) {
-  if (e.target !== e.currentTarget) return;
-  if (e.key === 'Enter' || e.key === ' ') {
-    e.preventDefault();
-    action();
-  }
-}
 
 export interface SectionRow {
   id: string;
@@ -239,12 +231,11 @@ export function SidebarSection({
             // The icon popover anchors on a plain div (no `asChild`), so the
             // colour popover inside it can still slot straight onto the row.
             return (
-              <IconPopover
+              <AnchoredPopover
                 key={row.id}
                 open={iconId === row.id}
                 onOpenChange={(o) => setIconId(o ? row.id : null)}
-                value={row.icon ?? ''}
-                onChange={(icon) => onIcon(row.id, icon)}
+                content={<IconPicker value={row.icon ?? ''} onChange={(icon) => onIcon(row.id, icon)} />}
               >
                 <ColorPopover
                   open={colorId === row.id}
@@ -254,7 +245,7 @@ export function SidebarSection({
                 >
                   {body}
                 </ColorPopover>
-              </IconPopover>
+              </AnchoredPopover>
             );
           })}
 
@@ -302,7 +293,7 @@ export function SidebarSection({
   );
 }
 
-/** A plain tick row for the section footer (the To-Do page's "Completed" toggle). */
+/** A plain tick row for the section footer (the Lists page's "Completed" toggle). */
 export function ToggleRow({
   label,
   checked,

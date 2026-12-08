@@ -1,29 +1,18 @@
 import { useEffect, useRef } from 'react';
 import type { ActiveView } from './types';
 
-/**
- * A tiny cross-component "focus this thing" registry. `/` needs to reach a DOM
- * node owned by a component that may not even be mounted yet — the search
- * bar's input — without threading refs through AppShell's route switch or
- * standing up a React context nobody else needs. The owning component
- * registers a focus function on mount; whoever wants the focus calls the named
- * request and gets a no-op if nothing is listening.
- */
-type FocusTarget = 'search';
+let openSearch: (() => void) | null = null;
 
-const focusRegistry: Partial<Record<FocusTarget, () => void>> = {};
-
-/** Registers `fn` as the current owner of `target`. Returns an unregister callback for cleanup. */
-export function registerFocusTarget(target: FocusTarget, fn: () => void): () => void {
-  focusRegistry[target] = fn;
+/** The mounted `SearchPalette` registers how `/` and Ctrl+K open it; returns the cleanup. */
+export function setSearchOpener(fn: () => void): () => void {
+  openSearch = fn;
   return () => {
-    if (focusRegistry[target] === fn) delete focusRegistry[target];
+    if (openSearch === fn) openSearch = null;
   };
 }
 
-/** Focuses the currently-mounted search bar, wherever it lives. */
 function focusSearch(): void {
-  focusRegistry.search?.();
+  openSearch?.();
 }
 
 export type ShortcutGroup = 'Navigation' | 'Calendar' | 'Create' | 'Search';
@@ -48,8 +37,7 @@ export interface ShortcutSpec {
 export const SHORTCUTS: ShortcutSpec[] = [
   { id: 'new-item', keys: ['Ctrl', 'N'], label: 'New item for the current screen', group: 'Create' },
   { id: 'goto-dashboard', keys: ['1'], label: 'Dashboard (also g d)', group: 'Navigation' },
-  { id: 'goto-todo', keys: ['2'], label: 'To-Dos (also g t)', group: 'Navigation' },
-  { id: 'goto-habits', keys: ['3'], label: 'Habits (also g h)', group: 'Navigation' },
+  { id: 'goto-lists', keys: ['2'], label: 'Lists (also g l)', group: 'Navigation' },
   { id: 'goto-settings', keys: ['0'], label: 'Settings (also g s)', group: 'Navigation' },
   { id: 'focus-search', keys: ['/'], label: 'Open search', group: 'Search' },
   { id: 'open-search', keys: ['Ctrl', 'K'], label: 'Open search', group: 'Search' },
@@ -81,16 +69,14 @@ export function formatKeys(keys: string[]): string[] {
 
 const NAV_KEYS: Record<string, ActiveView> = {
   '1': 'calendar',
-  '2': 'todos',
-  '3': 'habits',
+  '2': 'lists',
   '0': 'settings',
 };
 
 /** The second key of a `g` chord. */
 const CHORD_KEYS: Record<string, ActiveView> = {
   d: 'calendar',
-  t: 'todos',
-  h: 'habits',
+  l: 'lists',
   s: 'settings',
 };
 

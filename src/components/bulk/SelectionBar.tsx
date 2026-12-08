@@ -1,14 +1,11 @@
 import { cn } from '@/lib/utils';
 import { useApp } from '../../context/AppContext';
-import { bySort, GENERAL } from '../../seedLogic';
-import { Select } from '../forms/shared';
+import { bySort, GENERAL, isTask } from '../../seedLogic';
 import type { SearchItem } from '../search/types';
+import { Select } from '../ui/select';
 import { BulkNotice, DeleteConfirm } from './BulkControls';
 import { plural, useBulkActions } from './useBulkActions';
 import type { ListSelection } from './useListSelection';
-
-const LINK = 'text-xs font-medium text-ink-secondary hover:text-ink hover:underline';
-const ACTION = 'button-small';
 
 /**
  * The strip under a list view's header while rows are selected: the count,
@@ -17,18 +14,18 @@ const ACTION = 'button-small';
  */
 export function SelectionBar({
   items,
-  scope,
   selection,
   className,
 }: {
   items: SearchItem[];
-  scope: 'tasks' | 'habits';
   selection: ListSelection;
   className?: string;
 }) {
   const { lists } = useApp();
   const actions = useBulkActions(items);
   const n = items.length;
+  // A list and a due day are to-do things; a habit has neither.
+  const allTasks = items.every((i) => isTask(i.seed));
 
   const listOptions = [
     { value: '', label: GENERAL },
@@ -42,31 +39,43 @@ export function SelectionBar({
     <div className={cn('panel mx-4 mb-4 flex flex-col', className)} role="region" aria-label="Selection">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2">
         <span className="text-xs font-bold text-ink">{plural(n, 'item')} selected</span>
-        <button type="button" onClick={selection.selectAll} className={LINK}>
+        <button
+          type="button"
+          onClick={selection.selectAll}
+          className="text-xs font-medium text-ink-secondary hover:text-ink hover:underline"
+        >
           Select all
         </button>
-        <button type="button" onClick={selection.deselectAll} className={LINK}>
+        <button
+          type="button"
+          onClick={selection.deselectAll}
+          className="text-xs font-medium text-ink-secondary hover:text-ink hover:underline"
+        >
           Deselect all
         </button>
-        <button type="button" onClick={selection.selectGeneral} className={LINK}>
+        <button
+          type="button"
+          onClick={selection.selectGeneral}
+          className="text-xs font-medium text-ink-secondary hover:text-ink hover:underline"
+        >
           Select General
         </button>
 
         <span className="h-4 w-px bg-line" aria-hidden />
 
-        <button type="button" onClick={actions.complete} className={ACTION}>
+        <button type="button" onClick={actions.complete} className="button-small">
           Complete
         </button>
-        <button type="button" onClick={actions.uncomplete} className={ACTION}>
+        <button type="button" onClick={actions.uncomplete} className="button-small">
           Uncomplete
         </button>
-        <button type="button" onClick={() => actions.setImportant(true)} className={ACTION}>
+        <button type="button" onClick={() => actions.setImportant(true)} className="button-small">
           Star
         </button>
-        <button type="button" onClick={() => actions.setImportant(false)} className={ACTION}>
+        <button type="button" onClick={() => actions.setImportant(false)} className="button-small">
           Unstar
         </button>
-        {scope === 'tasks' && (
+        {allTasks && (
           <>
             <label className="flex items-center gap-2 text-xs text-ink-secondary">
               List
@@ -75,7 +84,7 @@ export function SelectionBar({
             <button
               type="button"
               onClick={() => actions.applyShift(-1)}
-              className={ACTION}
+              className="button-small"
               aria-label="Shift one day earlier"
             >
               −1d
@@ -83,7 +92,7 @@ export function SelectionBar({
             <button
               type="button"
               onClick={() => actions.applyShift(1)}
-              className={ACTION}
+              className="button-small"
               aria-label="Shift one day later"
             >
               +1d
@@ -95,7 +104,7 @@ export function SelectionBar({
           n={n}
           onDelete={() => {
             actions.applyDelete();
-            selection.clear();
+            selection.deselectAll();
           }}
           className="ml-auto"
         />

@@ -1,26 +1,15 @@
 /**
- * The extension point for sign-in methods.
- *
- * Settings → Account & Sign-in renders whatever `authMethods()` returns rather
- * than a hardcoded list, so adding a method is a new file under
- * `src/authMethods/` exporting an `AuthMethod`, plus one entry in the list at
- * the bottom of this file — no edit to the Settings cards. A module that is
- * not implemented yet exports nothing, so an unfinished method can never show
- * a row for a credential that does not exist.
- *
- * The contract is deliberately narrow:
- *  - `load()` returns the credentials **really attached** to the signed-in
- *    account. Returning a row for something that does not exist is a bug: this
- *    table is the user's record of how their account can be opened.
- *  - `Action` is the control that adds/changes that method, rendered in the
- *    card's action row.
- *
- * Nothing here talks to the network itself. Each module calls the sync
- * server through `apiRequest()` in `syncServer.ts`, which hops through Rust
- * inside the app — the WebView cannot `fetch` the server itself (no CORS).
+ * The sign-in methods Settings → Account & Sign-in renders. A method's `load()`
+ * returns the credentials **really attached** to the signed-in account — a row
+ * for something that does not exist is a bug — and its `Action` is the control
+ * that adds or changes it. Each module calls the server through `apiRequest()`
+ * (`syncServer.ts`), which hops through Rust; the WebView cannot `fetch` it.
  */
 import type { ComponentType } from 'react';
 import type { ColorKey } from '../types';
+import { passkeyMethod } from './passkey';
+import { passwordMethod } from './password';
+import { totpMethod } from './totp';
 
 /** The pill text in the table's Type column. Only add a value that works. */
 export type AuthMethodType = 'Passkey' | 'Password' | '2FA';
@@ -60,24 +49,11 @@ export interface AuthMethodContext {
 export interface AuthMethod {
   /** Unique, stable. */
   id: string;
-  /** Sort order in the table and the action row. Lower comes first. */
-  order: number;
-  /**
-   * The credentials of this kind on the account. Resolve to `[]` when none
-   * are attached; throw only for a real failure (the card shows the message).
-   */
+  /** Resolve to `[]` when none are attached; throw only for a real failure (the card shows the message). */
   load(ctx: AuthMethodContext): Promise<AuthMethodRow[]>;
   /** Optional control for adding/changing this method. */
   Action?: ComponentType<{ ctx: AuthMethodContext }>;
 }
 
-// Below the types on purpose: the method modules import only types from this
-// file, so there is no runtime cycle.
-import { passkeyMethod } from './passkey';
-import { passwordMethod } from './password';
-import { totpMethod } from './totp';
-
-/** Every built-in method, in `order`. */
-export function authMethods(): AuthMethod[] {
-  return [passkeyMethod, passwordMethod, totpMethod].sort((a, b) => a.order - b.order);
-}
+/** Every built-in method, in display order. */
+export const AUTH_METHODS: AuthMethod[] = [passkeyMethod, passwordMethod, totpMethod];

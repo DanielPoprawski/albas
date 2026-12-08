@@ -48,12 +48,11 @@ export type Track = null | { kind: 'check' } | { kind: 'count'; unit: string; ta
 
 /** A habit's time-of-day tag; '' = untagged (the Routine layout infers one from `time`). */
 export type Routine = '' | 'morning' | 'afternoon' | 'evening';
-export const ROUTINES: Routine[] = ['', 'morning', 'afternoon', 'evening'];
 
 /**
  * One thing on the timeline. Every view is a filter over these: the calendar
- * shows dated seeds, To-dos shows doable non-repeating ones, Habits shows
- * doable repeating ones. See `seedLogic.ts` for the rules.
+ * shows dated seeds, the Lists page shows doable ones (non-repeating as to-dos,
+ * repeating as habits). See `seedLogic.ts` for the rules.
  */
 export interface Seed {
   id: string;
@@ -111,12 +110,7 @@ export interface Tag {
   keywords: string;
 }
 
-/**
- * Two themes, both drawn: `:root` in App.css is light, `[data-theme='dark']`
- * is dark. `grey-high`/`grey-low` were dropped — the redesign never drew them,
- * so they were four names for two palettes. A database still holding one fails
- * `appearance.ts`'s THEMES check and falls back to the default, which is light.
- */
+/** `:root` in App.css is light, `[data-theme='dark']` is dark. */
 export type ThemeName = 'light' | 'dark';
 /**
  * What the user chose in Settings: one of the two themes, or `system` — follow
@@ -165,5 +159,13 @@ export type NewSeed = Omit<Seed, 'id' | 'createdAt' | 'done'>;
 export type NewList = Omit<List, 'id'>;
 export type NewTag = Omit<Tag, 'id'>;
 
-export type ActiveView = 'calendar' | 'todos' | 'habits' | 'settings';
+/** The whole-store snapshot `load_state` returns (Rust `AppData`). */
+export interface AppData {
+  seeds: Seed[];
+  lists: List[];
+  tags: Tag[];
+  settings: Record<string, string>;
+}
+
+export type ActiveView = 'calendar' | 'lists' | 'settings';
 export type CalendarMode = 'month' | 'week' | 'day';

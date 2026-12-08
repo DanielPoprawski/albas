@@ -32,6 +32,18 @@ export function errorMessage(err: unknown, fallback = 'Something went wrong.'): 
   return fallback;
 }
 
+/** Enter/Space on a `role="button"` element, but only when that element itself has focus (not a control inside it). */
+export function onRowKey(
+  e: { target: EventTarget; currentTarget: EventTarget; key: string; preventDefault(): void },
+  action: () => void,
+) {
+  if (e.target !== e.currentTarget) return;
+  if (e.key === 'Enter' || e.key === ' ') {
+    e.preventDefault();
+    action();
+  }
+}
+
 /**
  * True when applying `patch` to `base` would change nothing — field by field,
  * structurally (arrays and nested objects compared by content). Lets an edit

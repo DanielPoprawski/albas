@@ -1,20 +1,12 @@
 import type { WipeKind } from './ipc';
 import * as ipc from './ipc';
-import type { List, Seed, Tag } from './types';
+import type { AppData, List, Seed, Tag } from './types';
 
 const STORAGE_KEY = 'albas-data-v2';
 
-export interface LoadedState {
-  seeds: Seed[];
-  lists: List[];
-  tags: Tag[];
-  /** Free-form user preferences (theme, …). */
-  settings: Record<string, string>;
-}
-
 /** The single mutator surface `DataContext` uses; every write is an idempotent upsert. */
 export interface Persistence {
-  load(): Promise<LoadedState>;
+  load(): Promise<AppData>;
   saveSeed(s: Seed): void;
   deleteSeed(id: string): void;
   setDone(seedId: string, date: string, value: number): void;
@@ -58,10 +50,7 @@ function makeTauriPersistence(): Persistence {
   }
 
   return {
-    async load() {
-      const data = await ipc.loadState();
-      return { seeds: data.seeds, lists: data.lists, tags: data.tags, settings: data.settings };
-    },
+    load: ipc.loadState,
     saveSeed: (s) => enqueue('save_seed', () => ipc.saveSeed(s)),
     deleteSeed: (id) => enqueue('delete_seed', () => ipc.deleteSeed(id)),
     setDone: (seedId, date, value) => enqueue('set_done', () => ipc.setDone(seedId, date, value)),
@@ -77,7 +66,7 @@ function makeTauriPersistence(): Persistence {
 
 /** Browser dev server (`bun run dev`): whole-blob localStorage. */
 function makeLocalPersistence(): Persistence {
-  const state: LoadedState = { seeds: [], lists: [], tags: [], settings: {} };
+  const state: AppData = { seeds: [], lists: [], tags: [], settings: {} };
 
   function flush(): void {
     try {
@@ -158,3 +147,16 @@ function makeLocalPersistence(): Persistence {
 }
 
 export const persistence: Persistence = inTauri() ? makeTauriPersistence() : makeLocalPersistence();
+
+/** What a fresh install starts with. Ordinary rows the user can rename, reorder or delete. */
+const STARTER_LISTS = ['Work', 'Personal', 'Shopping', 'Health', 'Finance'];
+
+/** The store read at launch. A genuinely fresh, never-signed-in install gets the starter lists. */
+export async function loadInitialState(): Promise<AppData> {
+  const state = await persistence.load();
+  const signedIn = !!state.settings.__sync_token?.trim();
+  if (state.lists.length > 0 || state.seeds.length > 0 || signedIn) return state;
+  const lists = STARTER_LISTS.map((name, i) => ({ id: crypto.randomUUID(), name, sort: i }));
+  for (const l of lists) persistence.saveList(l);
+  return { ...state, lists };
+}

@@ -17,6 +17,9 @@ import type { FirstDayOfWeek } from './types';
  * the string-in/string-out helpers over date-fns.
  */
 
+/** Sunday-first, matching `getDay()`; `rotateWeek` puts them in display order. */
+export const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
 export function fmt(d: Date): string {
   return format(d, 'yyyy-MM-dd');
 }
@@ -92,11 +95,7 @@ export function fieldDate(dateStr: string): string {
   });
 }
 
-/**
- * The seven dates of the week containing `d`, starting on `firstDay`
- * (0 = Sunday, 1 = Monday). As of v1.7 the default is Sunday, matching the
- * default setting — a missing argument and an unconfigured app agree.
- */
+/** The seven dates of the week containing `d`, starting on `firstDay` (0 = Sunday, 1 = Monday). */
 export function weekOf(d: Date, firstDay: FirstDayOfWeek = 0): string[] {
   const start = startOfWeek(d, { weekStartsOn: firstDay });
   return eachDayOfInterval({ start, end: dfAddDays(start, 6) }).map(fmt);

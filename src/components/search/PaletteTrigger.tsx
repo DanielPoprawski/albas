@@ -1,5 +1,5 @@
-import { forwardRef, type KeyboardEvent } from 'react';
-import { cn } from '@/lib/utils';
+import { forwardRef } from 'react';
+import { cn, onRowKey } from '@/lib/utils';
 import { Icon } from '../ui/icon';
 
 export const KBD =
@@ -16,12 +16,6 @@ export const PaletteTrigger = forwardRef<
   HTMLDivElement,
   { query: string; count: number; onOpen: () => void; compact?: boolean; className?: string }
 >(function PaletteTrigger({ query, count, onOpen, compact, className }, ref) {
-  function onKey(e: KeyboardEvent<HTMLDivElement>) {
-    if (e.key === 'Enter' || e.key === ' ') {
-      e.preventDefault();
-      onOpen();
-    }
-  }
   return (
     <div
       ref={ref}
@@ -29,7 +23,7 @@ export const PaletteTrigger = forwardRef<
       tabIndex={0}
       aria-label="Search events, tasks and habits"
       onClick={onOpen}
-      onKeyDown={onKey}
+      onKeyDown={(e) => onRowKey(e, onOpen)}
       className={cn(
         !compact &&
           'flex h-8 items-center gap-2 border border-line bg-surface px-2 cursor-text transition-[border-color,box-shadow] duration-150 hover:border-accent-line focus-visible:border-accent focus-visible:shadow-[0_0_0_3px_var(--t-accent-tint)]',

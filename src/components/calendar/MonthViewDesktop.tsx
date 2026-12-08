@@ -1,22 +1,17 @@
 import { goToday, isThisMonth, stepMonth } from '../../calendarNav';
 import { useApp } from '../../context/AppContext';
-import { rotateWeek, weekdayAt } from '../../dates';
+import { rotateWeek, WEEKDAYS, weekdayAt } from '../../dates';
 import { SearchPalette } from '../search/SearchPalette';
 import { Button, IconButton } from '../ui/button';
 import { Card } from '../ui/card';
 import { Icon } from '../ui/icon';
 import { MonthYearPopover } from './MonthYearPopover';
-import type { MonthLayoutProps } from './monthModel';
+import { type MonthLayoutProps, useMonthModel } from './monthModel';
 import { BarsOverlay, MonthCell } from './monthParts';
 
-// Sunday-first to match getDay(); rotated into display order via rotateWeek
-const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-
-/** A desktop cell has room for two chips and a bottom-pinned stack. */
-export const PILL_CAP = 2;
-
-export function MonthViewDesktop({ weeks, onEdit, onToggle, onDayClick, onShowDay }: MonthLayoutProps) {
+export function MonthViewDesktop({ onEdit, onToggle, onDayClick, onShowDay }: MonthLayoutProps) {
   const { firstDayOfWeek, currentMonth, setCurrentMonth, setSelectedDate, showRightPanel, toggleRightPanel } = useApp();
+  const weeks = useMonthModel(currentMonth);
 
   const nav = { setCurrentMonth, setSelectedDate };
 
@@ -85,8 +80,9 @@ export function MonthViewDesktop({ weeks, onEdit, onToggle, onDayClick, onShowDa
       <div className="flex-1 min-h-0 flex flex-col overflow-y-auto scrollbar-hide">
         {weeks.map((week) => (
           <div key={week.key} className="flex-1 relative min-h-[5.75rem]">
-            {/* Day cells */}
-            <div className="grid grid-cols-7 h-full">
+            {/* Day cells. `grid-rows-1` pins the track to the row's height, so a
+                cell's chips can't grow it — each cell shows what fits and counts the rest. */}
+            <div className="grid grid-cols-7 grid-rows-1 h-full">
               {week.days.map((cell, colIdx) => (
                 <MonthCell
                   key={cell.dateStr}

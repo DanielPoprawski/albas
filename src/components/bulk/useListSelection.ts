@@ -63,21 +63,12 @@ export function useListSelection(orderedKeys: ItemKey[], generalKeys: ItemKey[])
 
   const selectAll = useCallback(() => setSelectedKeys(new Set(orderedKeys)), [orderedKeys, setSelectedKeys]);
   const selectGeneral = useCallback(() => setSelectedKeys(new Set(generalKeys)), [generalKeys, setSelectedKeys]);
-  const clear = useCallback(() => {
+  const deselectAll = useCallback(() => {
     setSelectedKeys(new Set());
     anchor.current = null;
   }, [setSelectedKeys]);
 
-  return {
-    selected: selectedKeys,
-    isSelected,
-    onRowClick,
-    onContextMenu,
-    selectAll,
-    deselectAll: clear,
-    selectGeneral,
-    clear,
-  };
+  return { selected: selectedKeys, isSelected, onRowClick, onContextMenu, selectAll, deselectAll, selectGeneral };
 }
 
 export type ListSelection = ReturnType<typeof useListSelection>;

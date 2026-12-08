@@ -1,11 +1,11 @@
-//! Account plumbing for sign-in and sharing.
+//! Account plumbing for sign-in.
 //!
 //! Sign-in itself happens in the system browser (see "Browser sign-in"
 //! below) — nothing here drives a WebAuthn ceremony any more. Everything that
 //! talks to the sync server happens over ureq, exactly like `sync.rs` — the
 //! WebView never contacts the server, so it needs no CORS.
 
-use crate::db::{self, Db};
+use crate::db::{self, Db, err};
 use crate::sync::{
     ACCOUNT_SETTING, DEFAULT_URL, META_GRANT_REV, META_PULL_SEQ, META_PUSH_AT, META_SHARED_SEQ,
     URL_SETTING, check_url,
@@ -20,10 +20,6 @@ use tauri::Manager;
 /// pointed at a different host than the session was opened on.
 #[derive(Default)]
 pub struct AuthFlow(pub Mutex<Option<String>>);
-
-fn err(e: impl std::fmt::Display) -> String {
-    e.to_string()
-}
 
 /// Normalises what the user typed into a server base URL: whitespace trimmed,
 /// trailing slashes and a trailing `/sync` (the historical "endpoint" form)
@@ -174,52 +170,6 @@ pub async fn sync_connect_token(
         .map_err(err)?
 }
 
-#[tauri::command]
-pub async fn shares_list(app: tauri::AppHandle) -> Result<Value, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let (base, token) = {
-            let db = app.state::<Db>();
-            stored_base_and_token(&db)?
-        };
-        get_json(&format!("{base}/shares"), &token)
-    })
-    .await
-    .map_err(err)?
-}
-
-/// Grants (`PUT`, no body) or revokes (`DELETE`) the whole of this account's
-/// data to `name` — a grant is all-or-nothing.
-#[tauri::command]
-pub async fn shares_set(app: tauri::AppHandle, name: String, granted: bool) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let (base, token) = {
-            let db = app.state::<Db>();
-            stored_base_and_token(&db)?
-        };
-        let url = format!("{base}/shares/{name}");
-        let res = ureq::request(if granted { "PUT" } else { "DELETE" }, &url)
-            .set("Authorization", &format!("Bearer {token}"))
-            .timeout(Duration::from_secs(30))
-            .call();
-        // The server always answers 200 now (never 404 for an unknown
-        // grantee — see sync-server/README.md, "Sharing"): unrecognised
-        // names come back as `{"ok": false}` instead, so account-name
-        // enumeration isn't observable from the HTTP status alone.
-        let body: Value = match res {
-            Ok(r) => r
-                .into_json()
-                .map_err(|e| format!("Bad response from server: {e}"))?,
-            Err(e) => return Err(friendly(e)),
-        };
-        if body.get("ok").and_then(|v| v.as_bool()) == Some(false) {
-            return Err(format!("No account named '{name}' on this server."));
-        }
-        Ok(())
-    })
-    .await
-    .map_err(err)?
-}
-
 /// Clears the credentials and the shared cache; local data stays. Best-effort
 /// revokes this device's token server-side first (`DELETE /tokens/current`)
 /// so it stops showing up in Settings → Sessions on other devices and can't
@@ -242,40 +192,10 @@ pub async fn sync_sign_out(app: tauri::AppHandle) -> Result<(), String> {
     .map_err(err)?
 }
 
-/// Permanently deletes the signed-in account server-side (`DELETE /account`,
-/// re-verified with the password like a password change) and then clears
-/// local session state the same way `sync_sign_out` does — but *without*
-/// first revoking `/tokens/current`, since the account and every token on it
-/// are already gone once the server call succeeds. Local data (events, tasks,
-/// habits) is untouched; it just stops being synced anywhere.
-#[tauri::command]
-pub async fn account_delete(app: tauri::AppHandle, password: String) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let (base, token) = {
-            let db = app.state::<Db>();
-            stored_base_and_token(&db)?
-        };
-        let res = ureq::request("DELETE", &format!("{base}/account"))
-            .set("Authorization", &format!("Bearer {token}"))
-            .timeout(Duration::from_secs(30))
-            .send_json(json!({ "password": password }));
-        if let Err(e) = res {
-            return Err(friendly(e));
-        }
-        clear_session(&app.state::<Db>())
-    })
-    .await
-    .map_err(err)?
-}
-
 /// Fetches `GET /account/export` (every row this account owns, as JSON) and
-/// writes it to a file in the app's data dir rather than handing the — for a
-/// real account, potentially large — JSON blob back through the IPC bridge to
-/// sit in a JS string. No dialog/fs plugin is set up for this app yet (see
-/// `Cargo.toml`), so this is the "write from Rust, hand back the path" route
-/// the Phase E handoff called out as the fallback; the file name uses a Unix
-/// timestamp rather than a calendar date to avoid pulling in a date-formatting
-/// crate for a filename.
+/// writes it to a file in the app's data dir rather than handing a possibly
+/// large blob back through the IPC bridge; the name carries a Unix timestamp
+/// to avoid a date-formatting crate for a filename.
 #[tauri::command]
 pub async fn account_export(app: tauri::AppHandle) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {

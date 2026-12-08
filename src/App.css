@@ -960,39 +960,6 @@ html.qr-scanning #root {
   }
 }
 
-@keyframes month-slide-next {
-  from {
-    transform: translateX(18%);
-    opacity: 0.4;
-  }
-  to {
-    transform: none;
-    opacity: 1;
-  }
-}
-
-@keyframes month-slide-prev {
-  from {
-    transform: translateX(-18%);
-    opacity: 0.4;
-  }
-  to {
-    transform: none;
-    opacity: 1;
-  }
-}
-
-@keyframes modal-in {
-  from {
-    opacity: 0;
-    transform: translateY(0.625rem) scale(0.985);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
 @keyframes row-in {
   from {
     opacity: 0;

@@ -71,7 +71,6 @@ export interface Props {
   defaultList?: string;
   /** Optional observer. The modal persists by itself either way. */
   onSubmit?: (data: SubmitData) => void;
-  snappiness?: number;
 }
 
 export interface SubmitData {

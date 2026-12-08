@@ -113,6 +113,6 @@ unnecessary. A new file or dependency needs a reason a smaller edit couldn't cov
 - Creating things goes through `createItem.ts` `buildCreate()` (`QuickAddField`, calendar clicks, Ctrl+N);
   the Add modal has no type switch — a doable checkbox beside the title and one options list
   (`addModal/catalog.ts` `OPTIONS` with `when` predicates) cover events, to-dos and habits.
-  **Leaving a modal saves it**: `useModalDismiss` routes Escape/scrim/×/Android back to `commit()`; only
+  **Leaving a modal saves it**: the Radix `Dialog`'s `onOpenChange` (Escape/scrim/Android back) and × route to `commit()`; only
   Cancel discards. `nlDate.ts` = casual chrono in titles, strict day-first in `DateField`. Shortcuts +
   their Settings list = `shortcuts.ts` `SHORTCUTS`.

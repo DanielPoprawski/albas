@@ -54,7 +54,7 @@ export function SidebarOrganize() {
         }}
         onDelete={deleteList}
         footer={
-          activeView === 'todos' && (
+          activeView === 'lists' && (
             <ToggleRow
               label="Completed"
               checked={showCompleted}

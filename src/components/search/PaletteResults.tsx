@@ -158,7 +158,7 @@ export function PaletteResults({ s }: { s: SearchState }) {
       {/* Keyboard hints: nothing to press on a phone. */}
       <div className="flex items-center justify-between gap-4 border-t border-line px-3 py-2 text-micro text-ink-muted max-md:hidden">
         <span>↑↓ move · ↵ open · ⇧↵ select · Ctrl+⇧A select all · Ctrl+⇧D deselect all</span>
-        <span className="font-mono text-micro whitespace-nowrap">'exact !exclude ^start end$ /regex/ cat:health</span>
+        <span className="font-mono text-micro whitespace-nowrap">/regex/ cat:health</span>
       </div>
     </>
   );

@@ -13,6 +13,9 @@ export interface CalendarNavApi {
   setSelectedDate: (date: string | null) => void;
 }
 
+/** Days on a phone screen at once in week view; the strip scrolls on through the rest. */
+export const MOBILE_WEEK_DAYS = 5;
+
 /** First of the month a `YYYY-MM-DD` day falls in. */
 export function monthOf(dateStr: string): Date {
   const d = parse(dateStr);
@@ -52,16 +55,21 @@ export function stepYear(api: CalendarNavApi, dir: 1 | -1): void {
   api.setCurrentMonth((m) => new Date(m.getFullYear() + dir, m.getMonth(), 1));
 }
 
+/** Move the selected day by `n` days (negative = back), keeping the month in step. */
+export function stepDays(api: CalendarNavApi, anchor: string, n: number): void {
+  const next = addDays(anchor, n);
+  api.setSelectedDate(next);
+  syncMonth(api, next);
+}
+
 /**
  * Prev/next for the mode being viewed: a month in month view, seven days or
- * one day (moving the selected day and keeping the month in step) otherwise.
+ * one day otherwise. The phone's week steps by its strip instead (`CalendarNav`).
  */
 export function stepPeriod(api: CalendarNavApi, mode: CalendarMode, anchor: string, dir: 1 | -1): void {
   if (mode === 'month') {
     stepMonth(api, dir);
     return;
   }
-  const next = addDays(anchor, dir * (mode === 'week' ? 7 : 1));
-  api.setSelectedDate(next);
-  syncMonth(api, next);
+  stepDays(api, anchor, dir * (mode === 'week' ? 7 : 1));
 }

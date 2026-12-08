@@ -5,22 +5,15 @@
 //! `settings` table under a dedicated key (app-private storage, sandboxed by
 //! the OS, but not encrypted at rest).
 //!
-//! `sync::TOKEN_SETTING` (`__sync_token`) is *not* used for the secret itself
-//! any more — every reader of the real token goes through `get()`/`set()`/
-//! `clear()` here instead. That setting is repurposed as a non-secret
-//! **marker**: `"1"` once signed in, `""` once signed out, written alongside
-//! every `set()`/`clear()` call. `AppContext.tsx`'s `signedIn` check
-//! (`!!settings.__sync_token?.trim()`) reads only presence, never the value,
-//! so it keeps working completely unchanged — see the Phase E handoff notes
-//! for the frontend implication (the settings key genuinely holds a marker
-//! now, not a credential; nothing in `src/` needed to change to keep working,
-//! but nothing there should ever read it expecting the real token either).
+//! Every reader of the real token goes through `get()`/`set()`/`clear()`.
+//! The `__sync_token` setting holds only a non-secret **marker** — `"1"`
+//! signed in, `""` signed out — written alongside every `set()`/`clear()`;
+//! the frontend's `signedIn` check reads its presence, never its value.
 
 use crate::db::{self, Db};
 
-/// The non-secret "am I signed in" marker written to the *same* settings key
-/// `sync.rs` used to store the real token under. See the module doc comment.
-const MARKER_SETTING: &str = "__sync_token";
+/// The non-secret "am I signed in" marker (see the module doc comment).
+pub(crate) const MARKER_SETTING: &str = "__sync_token";
 
 /// Writes the non-secret signed-in marker. Called by `set`/`clear` below —
 /// never call this on its own, or the marker and the real stored token could

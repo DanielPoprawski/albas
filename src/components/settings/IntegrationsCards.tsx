@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { parseIcs } from '../../ics';
-import type { SharesRes } from '../../ipc';
 import * as ipc from '../../ipc';
 import { inTauri } from '../../persistence';
+import { apiError, apiRequest } from '../../syncServer';
+import type { ShareGrant } from '../../types';
 import { Switch } from '../ui/switch';
 import { AsyncMessage, Card, ROW_INSET, useAsyncState } from './shared';
 
@@ -96,14 +97,16 @@ export function ImportCard() {
  */
 export function SharingCard() {
   const { signedIn, hiddenOwners, toggleOwnerHidden, syncNow } = useApp();
-  const [shares, setShares] = useState<SharesRes | null>(null);
+  const [shares, setShares] = useState<{ outgoing: ShareGrant[]; incoming: ShareGrant[] } | null>(null);
   const { state, run, busy } = useAsyncState();
   const [newName, setNewName] = useState('');
 
   const available = inTauri() && signedIn;
 
   async function load() {
-    setShares(await ipc.sharesList());
+    const res = await apiRequest('GET', '/shares');
+    if (res.status !== 200) throw new Error(apiError(res, 'Could not load shares.'));
+    setShares(res.body as { outgoing: ShareGrant[]; incoming: ShareGrant[] });
   }
 
   useEffect(() => {
@@ -113,7 +116,12 @@ export function SharingCard() {
 
   async function setShare(name: string, granted: boolean) {
     await run('Saving…', async () => {
-      await ipc.sharesSet(name, granted);
+      // A grant is all-or-nothing: PUT shares everything, DELETE revokes it. The
+      // server answers 200 either way and reports an unknown name in the body,
+      // so account names can't be enumerated from the status alone.
+      const res = await apiRequest(granted ? 'PUT' : 'DELETE', `/shares/${encodeURIComponent(name)}`);
+      if (res.status !== 200) throw new Error(apiError(res, 'Could not update sharing.'));
+      if ((res.body as { ok?: boolean }).ok === false) throw new Error(`No account named '${name}' on this server.`);
       await load();
     });
   }

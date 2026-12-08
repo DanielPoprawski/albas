@@ -1,5 +1,4 @@
 import { useState } from 'react';
-import { cn } from '@/lib/utils';
 import { goToday as navToday, stepPeriod, syncMonth } from '../../calendarNav';
 import { useApp } from '../../context/AppContext';
 import { fmt } from '../../dates';
@@ -15,59 +14,66 @@ const MODES: { value: CalendarMode; label: string; icon: string; hint: string }[
 ];
 
 /**
- * Desktop mode switch: three buttons, not a dropdown. All three modes are
- * top-level destinations used constantly, and a menu hid two of them behind a
- * click plus a read. Today sits beside them as what it is — an action, not a
- * fourth mode.
+ * The calendar's own navigation. On desktop it's prev/next arrows, the three
+ * mode buttons and Today; on the phone (`compact`) it's one calendar button in
+ * the top bar's left corner that opens the mode picker, with Today inside —
+ * every phone grid swipes, so arrows would be a second control for a gesture
+ * that's already there.
  */
-function ModeButtons({
-  mode,
-  onPick,
-  onToday,
-}: {
-  mode: CalendarMode;
-  onPick: (mode: CalendarMode) => void;
-  onToday: () => void;
-}) {
+export function CalendarNav({ compact = false }: { compact?: boolean }) {
+  const { setCurrentMonth, selectedDate, setSelectedDate, calendarMode, setCalendarMode } = useApp();
+  const anchor = selectedDate ?? fmt(new Date());
+  const nav = { setCurrentMonth, setSelectedDate };
+
+  function switchMode(mode: CalendarMode) {
+    setCalendarMode(mode);
+    if (mode !== 'month') syncMonth(nav, anchor);
+  }
+
+  if (compact) return <ModeModal mode={calendarMode} onPick={switchMode} onToday={() => navToday(nav)} />;
+
   return (
-    <div className="flex items-center gap-xs">
-      <div className="flex items-center bg-subtle-strong p-xs gap-0.5">
-        {MODES.map(({ value, label }) => (
-          <button
-            type="button"
-            key={value}
-            onClick={() => onPick(value)}
-            aria-pressed={mode === value}
-            className={`px-md py-xs font-semibold text-xs transition-colors ${
-              mode === value ? 'bg-accent text-on-accent' : 'text-ink-muted hover:text-ink hover:bg-line-strong'
-            }`}
-          >
-            {label}
-          </button>
-        ))}
+    <div className="flex items-center gap-sm">
+      <div className="flex items-center bg-subtle-strong p-xs">
+        <IconButton variant="accent2" onClick={() => stepPeriod(nav, calendarMode, anchor, -1)} aria-label="Previous">
+          <Icon name="chevron_left" size="base" />
+        </IconButton>
+        <IconButton variant="accent2" onClick={() => stepPeriod(nav, calendarMode, anchor, 1)} aria-label="Next">
+          <Icon name="chevron_right" size="base" />
+        </IconButton>
       </div>
-      <button
-        type="button"
-        onClick={onToday}
-        className="px-md py-xs font-semibold text-xs text-ink-muted bg-subtle-strong hover:text-ink hover:bg-line-strong transition-colors"
-      >
-        Today
-      </button>
+      <div className="flex items-center gap-xs">
+        <div className="flex items-center bg-subtle-strong p-xs gap-0.5">
+          {MODES.map(({ value, label }) => (
+            <button
+              type="button"
+              key={value}
+              onClick={() => switchMode(value)}
+              aria-pressed={calendarMode === value}
+              className={`px-md py-xs font-semibold text-xs transition-colors ${
+                calendarMode === value
+                  ? 'bg-accent text-on-accent'
+                  : 'text-ink-muted hover:text-ink hover:bg-line-strong'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <button
+          type="button"
+          onClick={() => navToday(nav)}
+          className="px-md py-xs font-semibold text-xs text-ink-muted bg-subtle-strong hover:text-ink hover:bg-line-strong transition-colors"
+        >
+          Today
+        </button>
+      </div>
     </div>
   );
 }
 
-/**
- * Phone mode switch: a calendar button that opens a modal. Exported so the
- * phone's top bar (`HomeView`'s `MobileShell`) can put it in its top-left
- * corner, beside the date, instead of on a row of its own above the grid. The dropdown it
- * replaces anchored to the right edge of a cramped top bar; a modal has room
- * for a legible row per mode, and is a bigger tap target on the way in.
- *
- * Today lives here too — it's the only way back on a phone now that the arrows
- * are gone.
- */
-export function ModeModal({
+/** The phone's mode picker: a modal with a legible row per mode, and Today. */
+function ModeModal({
   mode,
   onPick,
   onToday,
@@ -86,11 +92,7 @@ export function ModeModal({
         onClick={() => setOpen(true)}
         aria-label={`Calendar view: ${mode}`}
         title="Calendar view"
-        className={cn(
-          // Matches `HomeView`'s Settings button so the phone header's two corners agree.
-          'flex size-8 shrink-0 cursor-pointer items-center justify-center border-0 bg-subtle p-0 text-ink transition-all active:bg-line',
-          'text-ink-muted hover:text-ink active:scale-95',
-        )}
+        className="icon-btn size-8 border-0 bg-subtle text-ink-muted active:bg-line active:scale-95"
       >
         <Icon name={current} size="base" />
       </button>
@@ -134,77 +136,5 @@ export function ModeModal({
         </DialogContent>
       </Dialog>
     </>
-  );
-}
-
-/**
- * The calendar's own navigation. On desktop it's a row of its own above the
- * grid; on mobile (`compact`) it rides in the top bar's left corner beside
- * the date, which is the same period it steps.
- *
- * The phone drops the prev/next arrows in month view — the grid is swipeable,
- * so the arrows were a second control for a gesture that's already there, on
- * the one row where space is tightest. Week and day view keep them, because
- * neither is swipeable.
- */
-export function CalendarNav({ compact = false }: { compact?: boolean }) {
-  const { setCurrentMonth, selectedDate, setSelectedDate, calendarMode, setCalendarMode } = useApp();
-
-  const todayStr = fmt(new Date());
-  // week/day navigation anchors on the selected date
-  const anchor = selectedDate ?? todayStr;
-
-  const nav = { setCurrentMonth, setSelectedDate };
-
-  function step(dir: 1 | -1) {
-    stepPeriod(nav, calendarMode, anchor, dir);
-  }
-
-  function goToday() {
-    navToday(nav);
-  }
-
-  function switchMode(mode: CalendarMode) {
-    setCalendarMode(mode);
-    if (mode !== 'month') syncMonth(nav, anchor);
-  }
-
-  // compact trades icon size for tap area — 1.25rem glyphs, but the button still
-  // carries padding so the target isn't a 1.25rem square on a touchscreen
-  const arrow = (dir: 1 | -1) => {
-    return (
-      <IconButton
-        variant="accent2"
-        onClick={() => step(dir)}
-        aria-label={dir === 1 ? 'Next' : 'Previous'}
-        className={compact ? 'size-8 p-0' : undefined}
-      >
-        <Icon name={dir === 1 ? 'chevron_right' : 'chevron_left'} size={compact ? 'primary' : 'base'} />
-      </IconButton>
-    );
-  };
-
-  if (compact) {
-    return (
-      <div className="flex items-center gap-sm">
-        <ModeModal mode={calendarMode} onPick={switchMode} onToday={goToday} />
-        {calendarMode !== 'month' && (
-          <div className="flex items-center ">
-            {arrow(-1)}
-            {arrow(1)}
-          </div>
-        )}
-      </div>
-    );
-  }
-
-  return (
-    <div className="flex items-center gap-sm">
-      <div className="flex items-center bg-subtle-strong p-xs">
-        {arrow(-1)}
-        {arrow(1)}
-      </div>
-      <ModeButtons mode={calendarMode} onPick={switchMode} onToday={goToday} />
-    </div>
   );
 }

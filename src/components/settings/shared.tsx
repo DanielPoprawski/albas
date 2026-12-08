@@ -78,10 +78,6 @@ export function SettingsTableNote({ span, children }: { span: number; children: 
 
 export function Card({ title, span = false, children }: { title: string; span?: boolean; children: ReactNode }) {
   return (
-    // `ui/card.tsx`'s Card for the surface (adds `shadow-card` over the old
-    // shadowless `.settings-card`); the heading stays Settings' own flat
-    // uppercase label (`.card-title`) rather than `CardHeader`'s
-    // accent-tinted strip, which is a different card style used elsewhere.
     <UiCard className={span ? 'col-span-full p-6' : 'p-6'}>
       <h3 className="card-title">{title}</h3>
       {children}

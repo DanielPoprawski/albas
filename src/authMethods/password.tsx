@@ -87,4 +87,4 @@ function SetPasswordAction({ ctx }: { ctx: AuthMethodContext }) {
   );
 }
 
-export const passwordMethod: AuthMethod = { id: 'password', order: 20, load, Action: SetPasswordAction };
+export const passwordMethod: AuthMethod = { id: 'password', load, Action: SetPasswordAction };

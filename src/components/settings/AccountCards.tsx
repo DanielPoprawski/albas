@@ -1,12 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { errorMessage, initialsOf } from '@/lib/utils';
-import {
-  type AuthMethod,
-  type AuthMethodContext,
-  type AuthMethodRow,
-  authMethods,
-  METHOD_PILL,
-} from '../../authMethods/registry';
+import { AUTH_METHODS, type AuthMethodContext, type AuthMethodRow, METHOD_PILL } from '../../authMethods/registry';
 import { useApp } from '../../context/AppContext';
 import { useSettings } from '../../context/SettingsContext';
 import { timeAgo } from '../../dates';
@@ -205,9 +199,6 @@ type MethodState = { rows: AuthMethodRow[]; error: string | null } | undefined;
  * others still render their rows.
  */
 function useAuthMethods(ctx: AuthMethodContext, enabled: boolean) {
-  // `authMethods()` reads a module-level registry filled at import time, so the
-  // list is stable for the life of the app.
-  const methods = useMemo<AuthMethod[]>(() => authMethods(), []);
   const [byId, setById] = useState<Record<string, MethodState>>({});
 
   useEffect(() => {
@@ -217,7 +208,7 @@ function useAuthMethods(ctx: AuthMethodContext, enabled: boolean) {
     }
     let cancelled = false;
     setById({});
-    for (const m of methods) {
+    for (const m of AUTH_METHODS) {
       m.load(ctx)
         .then((rows) => {
           if (!cancelled) setById((prev) => ({ ...prev, [m.id]: { rows, error: null } }));
@@ -229,9 +220,9 @@ function useAuthMethods(ctx: AuthMethodContext, enabled: boolean) {
     return () => {
       cancelled = true;
     };
-  }, [methods, ctx, enabled]);
+  }, [ctx, enabled]);
 
-  return { methods, byId };
+  return byId;
 }
 
 export function AccountSigninCard({
@@ -274,10 +265,10 @@ export function AccountSigninCard({
     [syncToken, status?.url, refresh, tick],
   );
 
-  const { methods, byId } = useAuthMethods(ctx, configured);
+  const byId = useAuthMethods(ctx, configured);
 
-  const rows = methods.flatMap((m) => (byId[m.id]?.rows ?? []).map((r) => ({ ...r, methodId: m.id })));
-  const loading = configured && methods.some((m) => byId[m.id] === undefined);
+  const rows = AUTH_METHODS.flatMap((m) => (byId[m.id]?.rows ?? []).map((r) => ({ ...r, methodId: m.id })));
+  const loading = configured && AUTH_METHODS.some((m) => byId[m.id] === undefined);
   const title = loading
     ? 'Account & Sign-in'
     : `Account & Sign-in (${rows.length} method${rows.length === 1 ? '' : 's'})`;
@@ -309,7 +300,7 @@ export function AccountSigninCard({
 
           {/* One line per method that failed to load. The table above keeps
               whatever the other methods did return. */}
-          {methods.map((m) => {
+          {AUTH_METHODS.map((m) => {
             const error = byId[m.id]?.error;
             return error ? (
               <FormMessage key={m.id}>
@@ -320,7 +311,7 @@ export function AccountSigninCard({
 
           {/* The action row — each method's own control for adding/changing it. */}
           <div className="flex flex-wrap gap-4 items-start mt-4">
-            {methods.map((m) => (m.Action ? <m.Action key={m.id} ctx={ctx} /> : null))}
+            {AUTH_METHODS.map((m) => (m.Action ? <m.Action key={m.id} ctx={ctx} /> : null))}
           </div>
 
           <div className="mt-6 pt-4 border-t border-line">

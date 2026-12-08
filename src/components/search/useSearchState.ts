@@ -10,7 +10,7 @@ import { useBulkActions } from '../bulk/useBulkActions';
 import { MAX_HITS, matchAll, rankHits, tabOf, toSearchItems } from './searchItems';
 import type { ScopeTab, SearchItem, SearchPage } from './types';
 
-const DEFAULT_TAB: Record<SearchPage, ScopeTab> = { calendar: 'events', todos: 'tasks', habits: 'habits' };
+const DEFAULT_TAB: Record<SearchPage, ScopeTab> = { calendar: 'events', lists: 'tasks' };
 
 /** The one value every selected item shares, or null when they differ (or nothing is selected). */
 function common<T>(values: T[]): T | null {
@@ -28,7 +28,6 @@ function common<T>(values: T[]): T | null {
  * is resolved against the live items whenever it's acted on.
  */
 export function useSearchState(page: SearchPage) {
-  const app = useApp();
   const {
     allSeeds,
     lists,
@@ -37,13 +36,12 @@ export function useSearchState(page: SearchPage) {
     tagById,
     colorOf,
     firstDayOfWeek,
-    getSetting,
     setActiveView,
     setCurrentMonth,
     setSelectedDate,
     selectedKeys: selected,
     setSelectedKeys: setSelected,
-  } = app;
+  } = useApp();
 
   const [query, setQuery] = useState('');
   /** Tag ids an item must all carry to match — the chips in the input row. */
@@ -55,7 +53,6 @@ export function useSearchState(page: SearchPage) {
   const [editing, setEditing] = useState<Seed | null>(null);
 
   const todayStr = fmt(new Date());
-  const autoRegex = getSetting('__search_auto_regex') === '1';
 
   const items = useMemo(
     () => toSearchItems(allSeeds, listById, tagById, colorOf, firstDayOfWeek, todayStr),
@@ -63,7 +60,7 @@ export function useSearchState(page: SearchPage) {
   );
   const itemByKey = useMemo(() => new Map(items.map((i) => [i.key, i])), [items]);
 
-  const plan = useMemo(() => parseQuery(query, { autoRegex }), [query, autoRegex]);
+  const plan = useMemo(() => parseQuery(query), [query]);
   const allMatches = useMemo(
     () =>
       matchAll(

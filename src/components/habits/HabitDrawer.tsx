@@ -7,7 +7,7 @@ import { cycleCell, type HabitData, HISTORY_WEEKS, monthLabels } from './habitMo
 
 /**
  * The panel under an open habit row: the full 16-week heatmap with month
- * labels, the completion rate and reminder, above the inline editor whose
+ * labels, the streaks and rates, the reminder, above the inline editor whose
  * "Advanced…" is the way into the full modal. Left-inset so the grid lines up
  * under the row's name.
  */
@@ -56,9 +56,19 @@ export function HabitDrawer({ habit }: { habit: HabitData }) {
         </div>
 
         <div className="flex flex-col gap-3 pt-4 max-md:pt-0">
-          <span className="micro-label">
-            Last {HISTORY_WEEKS} weeks · {habit.completion}% complete
-          </span>
+          <div className="flex gap-4">
+            {[
+              ['Streak', habit.currentStreak],
+              ['Best', habit.bestStreak],
+              ['Week', `${habit.weeklyRate}%`],
+              [`${HISTORY_WEEKS} weeks`, `${habit.completion}%`],
+            ].map(([label, value]) => (
+              <div key={label} className="flex flex-col">
+                <span className="font-heading text-base font-bold leading-[1.1] text-ink tabular-nums">{value}</span>
+                <span className="text-micro text-ink-muted whitespace-nowrap">{label}</span>
+              </div>
+            ))}
+          </div>
           <span className="flex items-center gap-2 text-xs text-ink-secondary">
             <Icon name="notifications" size="micro" />
             Reminder · {reminder}

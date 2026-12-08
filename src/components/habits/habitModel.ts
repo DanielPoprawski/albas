@@ -1,12 +1,10 @@
 import { arrayMove } from '@dnd-kit/sortable';
-import { addDays, parse } from '../../dates';
-import { bestStreakOf, isDoneOn, isDueOn, kindLabel, streakOf, targetOf, valueOn } from '../../seedLogic';
+import { addDays, parse, WEEKDAYS } from '../../dates';
+import { bestStreakOf, isDoneOn, isDueOn, streakOf, targetOf, valueOn } from '../../seedLogic';
 import type { FirstDayOfWeek, HabitsLayout, Repeat, Routine, Seed } from '../../types';
 
 /** The drawer's heatmap: this many week columns, the last one being this week. */
 export const HISTORY_WEEKS = 16;
-/** The row's strip: the most recent days, oldest → today. */
-export const STRIP_DAYS = 28;
 
 export interface HistoryCell {
   dateStr: string;
@@ -24,12 +22,8 @@ export interface HabitData {
   currentStreak: number;
   bestStreak: number;
   weeklyRate: number;
-  /** Past-to-today, one entry per calendar day of the heatmap. */
-  history: number[];
   /** The full heatmap, `HISTORY_WEEKS × 7`, oldest first. */
   cells: HistoryCell[];
-  /** The last `STRIP_DAYS` non-future cells. */
-  strip: HistoryCell[];
   /** Done due days ÷ due days of the heatmap, as a percentage. */
   completion: number;
   doneToday: boolean;
@@ -78,15 +72,12 @@ function rateOf(cells: HistoryCell[]): number {
 export function buildHabitData(seed: Seed, firstDayOfWeek: FirstDayOfWeek, todayStr: string): HabitData {
   const cells = getHabitCells(seed, firstDayOfWeek, todayStr);
   const past = cells.filter((c) => !c.future);
-  const history: number[] = past.map((c) => (c.done ? 1 : 0));
   return {
     seed,
     currentStreak: streakOf(seed, firstDayOfWeek),
     bestStreak: bestStreakOf(seed, firstDayOfWeek),
     weeklyRate: rateOf(past.slice(-7)),
-    history,
     cells,
-    strip: past.slice(-STRIP_DAYS),
     completion: rateOf(past),
     doneToday: isDoneOn(seed, todayStr),
   };
@@ -164,13 +155,6 @@ export function reorderHabits(ordered: Seed[], activeId: string, overId: string)
   return moved.flatMap((s, i) => (s.sort === i ? [] : [{ id: s.id, sort: i }]));
 }
 
-/** A schedule-shaped label for the habit's identity tag: "Chore" for a from-done rule, else its kind. */
-export function fallbackLabel(seed: Seed): string {
-  if (seed.repeat.type === 'every' && seed.repeat.fromDone) return 'Chore';
-  const kind = kindLabel(seed);
-  return kind.charAt(0).toUpperCase() + kind.slice(1);
-}
-
 /**
  * What a click on a day cell means, on every surface (`HabitStrip` is the
  * only caller): a check toggles, a count counts up and wraps to 0 past the
@@ -219,5 +203,5 @@ export function monthLabels(cells: HistoryCell[], weeks: number): (string | null
 
 /** Weekday initial (S M T W T F S) for a `YYYY-MM-DD` day. */
 export function weekdayInitial(dateStr: string): string {
-  return 'SMTWTFS'[parse(dateStr).getDay()];
+  return WEEKDAYS[parse(dateStr).getDay()][0];
 }

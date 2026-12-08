@@ -1,38 +1,26 @@
+import {
+  addDays as dfAddDays,
+  eachDayOfInterval,
+  endOfMonth,
+  endOfWeek,
+  max,
+  startOfMonth,
+  startOfWeek,
+} from 'date-fns';
 import { useMemo } from 'react';
 import { useApp } from '../../context/AppContext';
 import { diffDays, fmt } from '../../dates';
 import { completionDay, expandSeeds, isDone, isDoneOn, isHabit, isRepeating, type Occurrence } from '../../seedLogic';
 import type { ColorKey, FirstDayOfWeek, Seed } from '../../types';
 
-export function getCalendarDays(
-  month: Date,
-  weekStart: FirstDayOfWeek = 0,
-  minWeeks = 0,
-): { date: Date; isCurrentMonth: boolean }[] {
-  const year = month.getFullYear();
-  const m = month.getMonth();
-
-  const firstDay = new Date(year, m, 1);
-  const lastDay = new Date(year, m + 1, 0);
-
-  // pad back to the week start, and forward to the last day of that week
-  const startOffset = (firstDay.getDay() - weekStart + 7) % 7;
-  const endOffset = (weekStart + 6 - lastDay.getDay() + 7) % 7;
-
-  const start = new Date(firstDay);
-  start.setDate(start.getDate() - startOffset);
-  const end = new Date(lastDay);
-  end.setDate(end.getDate() + endOffset);
-
-  const days: { date: Date; isCurrentMonth: boolean }[] = [];
-  const cur = new Date(start);
-  // a month covers 4–6 weeks; `minWeeks` keeps trailing days coming so the row
-  // count — and therefore the row height — doesn't jump between months
-  while (cur <= end || days.length < minWeeks * 7) {
-    days.push({ date: new Date(cur), isCurrentMonth: cur.getMonth() === m });
-    cur.setDate(cur.getDate() + 1);
-  }
-  return days;
+/** The grid's days: whole weeks covering the month, padded to `minWeeks` rows so the row height holds still. */
+function getCalendarDays(month: Date, weekStart: FirstDayOfWeek, minWeeks: number) {
+  const start = startOfWeek(startOfMonth(month), { weekStartsOn: weekStart });
+  const end = max([endOfWeek(endOfMonth(month), { weekStartsOn: weekStart }), dfAddDays(start, minWeeks * 7 - 1)]);
+  return eachDayOfInterval({ start, end }).map((date) => ({
+    date,
+    isCurrentMonth: date.getMonth() === month.getMonth(),
+  }));
 }
 
 const MAX_BAR_LANES = 3;
@@ -74,13 +62,13 @@ export interface Segment<T> {
   endsHere: boolean; // true span end (round the right edge)
 }
 
-/** Clamp inclusive date-spans to a week (7 consecutive YYYY-MM-DD strings). */
+/** Clamp inclusive date-spans to a run of consecutive YYYY-MM-DD strings (a week row, or the phone's day strip). */
 export function weekSegments<T extends { startDate: string; endDate: string }>(
   items: T[],
   weekDays: string[],
 ): Segment<T>[] {
   const weekStart = weekDays[0];
-  const weekEnd = weekDays[6];
+  const weekEnd = weekDays[weekDays.length - 1];
   const out: Segment<T>[] = [];
   for (const item of items) {
     if (item.startDate > weekEnd || item.endDate < weekStart) continue;
@@ -133,9 +121,8 @@ export interface DayCell {
   wash: ColorKey | undefined;
   longStarts: Occurrence[];
   longEnds: Occurrence[];
-  shownOccs: Occurrence[];
-  /** Chips dropped by the pill cap. */
-  hiddenCount: number;
+  /** Every chip of the day; the cell shows as many as its height fits and counts the rest. */
+  pills: Occurrence[];
 }
 
 export interface WeekRow {
@@ -148,21 +135,12 @@ export interface WeekRow {
 
 /** What each layout variant receives; all state lives in the MonthView shell. */
 export interface MonthLayoutProps {
-  weeks: WeekRow[];
   onEdit: (o: Occurrence) => void;
   /** Tick a doable occurrence. */
   onToggle: (o: Occurrence) => void;
   onDayClick: (dateStr: string) => void;
   /** The "+N more" overflow: show the whole day. */
   onShowDay: (dateStr: string) => void;
-}
-
-/** The only things that differ between the two layouts; see each field. */
-export interface MonthModelOptions {
-  /** Chips a cell may show. A phone cell fits one legible one to a desktop's two. */
-  pillCap: number;
-  /** Floor on the row count, so the row height doesn't jump between months. */
-  minWeeks?: number;
 }
 
 /**
@@ -174,15 +152,16 @@ export function gridSeeds(allSeeds: Seed[], isVisible: (s: Seed) => boolean): Se
 }
 
 /**
- * Everything the month grid draws, derived once and shared by both layouts.
- * All grid logic belongs here — a fix applied in one layout only is exactly
- * what this split exists to prevent.
+ * Everything the month grid draws for `month`, shared by both layouts. All
+ * grid logic belongs here — a fix applied in one layout only is exactly what
+ * this split exists to prevent. `minWeeks` floors the row count so the row
+ * height doesn't jump between months.
  */
-export function useMonthModel({ pillCap, minWeeks = 0 }: MonthModelOptions): WeekRow[] {
-  const { currentMonth, selectedDate, allSeeds, firstDayOfWeek, isVisible, colorOf } = useApp();
+export function useMonthModel(month: Date, minWeeks = 0): WeekRow[] {
+  const { selectedDate, allSeeds, firstDayOfWeek, isVisible, colorOf } = useApp();
 
   const todayStr = fmt(new Date());
-  const days = getCalendarDays(currentMonth, firstDayOfWeek, minWeeks);
+  const days = getCalendarDays(month, firstDayOfWeek, minWeeks);
 
   const rangeStart = fmt(days[0].date);
   const rangeEnd = fmt(days[days.length - 1].date);
@@ -214,12 +193,11 @@ export function useMonthModel({ pillCap, minWeeks = 0 }: MonthModelOptions): Wee
         const dateStr = fmt(date);
 
         // chips: timed and untimed same-day occurrences + bars that overflowed the lane cap
-        const dayPills = occurrences.filter((o) => {
+        const pills = occurrences.filter((o) => {
           if (o.startDate !== dateStr) return false;
           const kind = occKind(o);
           return kind === 'chip' || kind === 'timed' || overflowBars.some((b) => b.key === o.key);
         });
-        const shownOccs = dayPills.slice(0, pillCap);
 
         const cellLongs = longOccs.filter((o) => o.startDate <= dateStr && o.endDate >= dateStr);
 
@@ -235,8 +213,7 @@ export function useMonthModel({ pillCap, minWeeks = 0 }: MonthModelOptions): Wee
           wash: cellLongs.length > 0 ? colorOf(cellLongs[0].seed) : undefined,
           longStarts: cellLongs.filter((o) => o.startDate === dateStr),
           longEnds: cellLongs.filter((o) => o.endDate === dateStr),
-          shownOccs,
-          hiddenCount: dayPills.length - shownOccs.length,
+          pills,
         };
       });
 
@@ -247,6 +224,6 @@ export function useMonthModel({ pillCap, minWeeks = 0 }: MonthModelOptions): Wee
         barLaneCount: nBarLanes,
       };
     });
-    // `days` is rebuilt each render from currentMonth, so key on that instead
-  }, [currentMonth, selectedDate, occurrences, todayStr, pillCap, minWeeks, colorOf]);
+    // `days` is rebuilt each render, so key on what builds it instead
+  }, [rangeStart, rangeEnd, selectedDate, occurrences, todayStr, colorOf]);
 }

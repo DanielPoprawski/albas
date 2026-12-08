@@ -80,11 +80,8 @@ pub fn run() {
             account::account_register_password,
             account::account_login_password,
             account::sync_api,
-            account::shares_list,
-            account::shares_set,
             account::sync_sign_out,
             account::sync_connect_token,
-            account::account_delete,
             account::account_export,
             fetch_ics,
         ])

@@ -124,7 +124,6 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       theme,
       themePref,
       ...appearance,
-      // Sunday by default as of v1.7; only an explicit '1' opts into Monday.
       firstDayOfWeek: settings.firstDayOfWeek === '1' ? 1 : 0,
       habitsLayout: HABITS_LAYOUTS.find((l) => l === settings.habitsLayout) ?? 'flat',
       setSetting,

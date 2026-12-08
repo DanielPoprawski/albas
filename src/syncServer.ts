@@ -67,7 +67,6 @@ export function apiBase(url: string | null | undefined): string {
  * Defined in `ipc.ts` (it's `sync_api`'s return type); re-exported here so
  * existing imports keep working.
  */
-export type { ApiResponse };
 
 /**
  * One authenticated request against the signed-in sync server.

@@ -12,7 +12,6 @@ import {
   monthPosition,
   monthsBetween,
   parse,
-  rotateWeek,
   shortDate,
   weekOf,
 } from './dates';
@@ -418,77 +417,11 @@ export function bestStreakOf(s: Seed, firstDay: FirstDayOfWeek = 0): number {
 
 // --- Labels ------------------------------------------------------------------
 
-const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-const UNIT_WORD: Record<RepeatUnit, [string, string]> = {
-  day: ['daily', 'days'],
-  week: ['weekly', 'weeks'],
-  month: ['monthly', 'months'],
-  year: ['yearly', 'years'],
-};
 /** The word for a monthly rule's `nth`. */
 export const NTH_WORDS: Record<number, string> = { 1: 'first', 2: 'second', 3: 'third', 4: 'fourth', [-1]: 'last' };
 
-/** Human-readable repeat summary, e.g. "every 3 days after last done", "Mon Wed Fri", "monthly on the second Fri". */
-export function repeatLabel(s: Pick<Seed, 'repeat' | 'date' | 'createdAt'>, firstDay: FirstDayOfWeek = 0): string {
-  const repeat = s.repeat;
-  switch (repeat.type) {
-    case 'none':
-      return 'one-time';
-    case 'timesPer':
-      return `${repeat.times}× per ${repeat.per}`;
-    case 'every': {
-      const n = Math.max(1, repeat.n);
-      const [adverb, plural] = UNIT_WORD[repeat.unit];
-      let base = n === 1 ? adverb : `every ${n} ${plural}`;
-      if (repeat.unit === 'week' && repeat.days?.length) {
-        const days = repeat.days;
-        const names =
-          days.length === 7
-            ? 'daily'
-            : rotateWeek([0, 1, 2, 3, 4, 5, 6], firstDay)
-                .filter((d) => days.includes(d))
-                .map((d) => DAY_NAMES[d])
-                .join(' ');
-        base = n === 1 ? names : `${names} every ${n} weeks`;
-      }
-      if (repeat.fromDone) return `${n === 1 ? `every ${repeat.unit}` : base} after last done`;
-      if (repeat.unit === 'month' && repeat.nth) {
-        base += ` on the ${NTH_WORDS[repeat.nth]} ${DAY_NAMES[parse(anchorOf(s)).getDay()]}`;
-      } else if (repeat.unit === 'month' && repeat.monthDays?.length) {
-        base += ` on ${repeat.monthDays.map((m) => (m === -1 ? 'last day' : String(m))).join(', ')}`;
-      }
-      return base;
-    }
-  }
-}
-
-/** Short status shown next to a habit's title in lists. */
-export function statusLabel(s: Seed, todayStr: string, firstDay: FirstDayOfWeek = 0): string {
-  const r = s.repeat;
-  if (r.type === 'timesPer') {
-    const done = doneCountIn(s, todayStr, r.per, firstDay);
-    return `${done}/${r.times} this ${r.per}`;
-  }
-  if (r.type === 'every' && r.fromDone) {
-    const next = nextDue(s, todayStr);
-    return next === todayStr ? 'due today' : `next ${shortDate(next!)}`;
-  }
-  const streak = streakOf(s, firstDay);
-  return streak > 0 ? `${streak} day streak` : repeatLabel(s, firstDay);
-}
-
 /** Display label for seeds in no list (`list === ''`): the neutral inbox, not an error state. */
 export const GENERAL = 'General';
-
-/**
- * Sort key for a seed's due moment. Undated seeds sort last (there is no
- * deadline to be late for), and a dated one with no time sorts after the timed
- * ones on the same day.
- */
-export function dueSortKey(s: Pick<Seed, 'date' | 'time'>): string {
-  if (!s.date) return '￿';
-  return `${s.date}T${s.time ?? '99:99'}`;
-}
 
 /**
  * Past its moment and still not done. A seed due today counts as overdue only
@@ -547,13 +480,6 @@ export function nextHabitSort(seeds: Seed[]): number {
   return seeds.reduce((max, s) => (isHabit(s) ? Math.max(max, s.sort + 1) : max), 0);
 }
 
-/** Starred first, then by due moment, then by title so the order is stable. */
-export function byImportanceThenDue(a: Seed, b: Seed): number {
-  if (a.important !== b.important) return a.important ? -1 : 1;
-  const key = dueSortKey(a).localeCompare(dueSortKey(b));
-  return key === 0 ? a.title.localeCompare(b.title) : key;
-}
-
 /** How far ahead the dashboard looks: anything a week or more out is hidden. */
 const DASHBOARD_DAYS = 7;
 
@@ -602,41 +528,6 @@ export function byDashboardOrder(a: Seed, b: Seed): number {
     return a.date < b.date ? -1 : 1;
   }
   return a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0;
-}
-
-export interface ListGroup {
-  /** List id, or '' for unfiled. Resolve the name via `DataContext`'s `listById`. */
-  list: string;
-  seeds: Seed[];
-}
-
-/**
- * Seeds grouped by list id for display: unfiled first (it's where anything
- * typed in a hurry lands, so it shouldn't be buried), then the lists in
- * `order`'s sequence (the user's manual `sort`). A list with nothing left is
- * naturally absent, and one not in `order` (deleted since a seed was
- * assigned, before its reference clears) sorts after every ordered one.
- * Each group is sorted by `byImportanceThenDue`.
- */
-export function groupByList(seeds: Seed[], order: string[] = []): ListGroup[] {
-  const groups = new Map<string, Seed[]>();
-  for (const s of seeds) {
-    const key = s.list.trim();
-    const group = groups.get(key);
-    if (group) group.push(s);
-    else groups.set(key, [s]);
-  }
-  const rank = new Map(order.map((id, i) => [id, i]));
-  return [...groups.entries()]
-    .sort(([a], [b]) => {
-      if (a === b) return 0;
-      if (a === '') return -1;
-      if (b === '') return 1;
-      const ra = rank.get(a) ?? Number.POSITIVE_INFINITY;
-      const rb = rank.get(b) ?? Number.POSITIVE_INFINITY;
-      return ra === rb ? a.localeCompare(b) : ra - rb;
-    })
-    .map(([list, group]) => ({ list, seeds: group.sort(byImportanceThenDue) }));
 }
 
 /** Manual order of lists and tags (Settings' up/down), name as the tiebreak so equal sorts stay stable. */

@@ -3,8 +3,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { fmt } from '../dates';
 import type { SyncOutcome, WipeKind } from '../ipc';
 import * as ipc from '../ipc';
-import { loadInitialState } from '../loadState';
-import { inTauri, matchesWipe, persistence } from '../persistence';
+import { inTauri, loadInitialState, matchesWipe, persistence } from '../persistence';
 import { isHabit, keywordMatches, nextHabitSort, resolveColor, resolveIcon, targetOf } from '../seedLogic';
 import { mapSharedRows } from '../sharedLogic';
 import type { ColorKey, List, NewList, NewSeed, NewTag, Seed, SharedGroup, Tag } from '../types';

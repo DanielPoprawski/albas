@@ -77,4 +77,4 @@ function AddPasskey({ ctx }: { ctx: AuthMethodContext }) {
   );
 }
 
-export const passkeyMethod: AuthMethod = { id: 'passkey', order: 10, load, Action: AddPasskey };
+export const passkeyMethod: AuthMethod = { id: 'passkey', load, Action: AddPasskey };

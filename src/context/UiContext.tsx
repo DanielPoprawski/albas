@@ -22,8 +22,8 @@ export interface UiContextType {
   setCalendarMode: (mode: CalendarMode) => void;
   /**
    * Lists and tags the user has unchecked in the sidebar — empty means "show
-   * everything". One set each for every screen, so hiding Work on the To-Do
-   * page hides it on the dashboard and the Habits page too. A seed is hidden
+   * everything". One set each for every screen, so hiding Work on the Lists
+   * page hides it on the calendar too. A seed is hidden
    * by its list (`''` is unfiled) or by any of its tags.
    */
   hiddenListIds: Set<string>;
@@ -34,7 +34,7 @@ export interface UiContextType {
   setHiddenTagIds: (ids: Set<string>) => void;
   /** Whether a seed passes both hidden sets. */
   isVisible: (seed: { list: string; tags: string[] }) => boolean;
-  /** Whether the To-Do page shows its Completed section. */
+  /** Whether the Lists page shows its Completed section. */
   showCompleted: boolean;
   setShowCompleted: (show: boolean) => void;
   /** The list views' multi-selection. Cleared on route change by the shell. */

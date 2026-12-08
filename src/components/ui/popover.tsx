@@ -39,4 +39,33 @@ function PopoverContent({
   );
 }
 
-export { Popover, PopoverContent, PopoverTrigger };
+/**
+ * A controlled popover anchored to whatever it wraps (a sidebar row, a swatch
+ * button), so a menu item and the element itself can both open it. `asChild`
+ * anchors on the child directly; without it a plain div wraps the child, which
+ * lets two of these nest on one row.
+ */
+function AnchoredPopover({
+  open,
+  onOpenChange,
+  asChild,
+  children,
+  content,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  asChild?: boolean;
+  children: React.ReactNode;
+  content: React.ReactNode;
+}) {
+  return (
+    <PopoverPrimitive.Root open={open} onOpenChange={onOpenChange}>
+      <PopoverPrimitive.Anchor asChild={asChild}>{children}</PopoverPrimitive.Anchor>
+      <PopoverContent align="start" className="w-auto">
+        {content}
+      </PopoverContent>
+    </PopoverPrimitive.Root>
+  );
+}
+
+export { AnchoredPopover, Popover, PopoverContent, PopoverTrigger };

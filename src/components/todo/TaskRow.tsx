@@ -1,4 +1,4 @@
-import { cn } from '@/lib/utils';
+import { cn, onRowKey } from '@/lib/utils';
 import { COLOR_CLASSES } from '../../colors';
 import { useApp } from '../../context/AppContext';
 import { completionDay, dueLabel, isDone } from '../../seedLogic';
@@ -61,14 +61,6 @@ export function TaskRow({
     }
   };
 
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.target !== e.currentTarget) return;
-    if (e.key === 'Enter' || e.key === ' ') {
-      e.preventDefault();
-      onToggleExpand?.();
-    }
-  };
-
   return (
     <div
       role="button"
@@ -76,7 +68,7 @@ export function TaskRow({
       aria-expanded={expanded}
       data-selected={selected || undefined}
       onClick={handleClick}
-      onKeyDown={handleKeyDown}
+      onKeyDown={(e) => onRowKey(e, () => onToggleExpand?.())}
       onContextMenu={onContextMenu}
       className={cn(
         'group flex flex-wrap items-center gap-2 px-3 py-2 cursor-pointer transition-colors hover:bg-subtle',

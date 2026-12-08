@@ -1,17 +1,12 @@
-import { DropdownMenu, Popover as PopoverPrimitive } from 'radix-ui';
-import { type ReactNode, useRef } from 'react';
+import { DropdownMenu } from 'radix-ui';
+import { useRef } from 'react';
 import { cn } from '@/lib/utils';
 import { TAG_ICONS } from '../../tagIcons';
 import { Icon } from '../ui/icon';
-import { PopoverContent } from '../ui/popover';
 
 /** The sidebar's hover-revealed "…" trigger: laid out always, painted on hover/focus/open. */
 const TRIGGER =
   'flex size-5 shrink-0 cursor-pointer items-center justify-center text-ink-muted opacity-0 transition-opacity hover:text-ink group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100 data-[state=open]:text-ink [@media(pointer:coarse)]:opacity-100';
-
-/** The menu surface: the `panel` hairline + `pop` shadow, as `ui/popover.tsx` paints it. */
-const CONTENT =
-  'z-50 min-w-[10rem] panel shadow-pop p-1 data-[state=open]:animate-[pop_150ms_ease-out_both] data-[state=closed]:animate-[pop_120ms_ease-in_reverse_both] motion-reduce:animate-none';
 
 const ITEM =
   'flex cursor-pointer select-none items-center gap-2 px-2 py-2 text-sm text-ink data-[highlighted]:bg-subtle data-[disabled]:pointer-events-none data-[disabled]:text-ink-muted';
@@ -76,7 +71,7 @@ export function RowMenu({
         <DropdownMenu.Content
           align="start"
           sideOffset={4}
-          className={CONTENT}
+          className="z-50 min-w-[10rem] panel shadow-pop p-1 data-[state=open]:animate-[pop_150ms_ease-out_both] data-[state=closed]:animate-[pop_120ms_ease-in_reverse_both] motion-reduce:animate-none"
           onCloseAutoFocus={(e) => {
             if (keepFocus.current) e.preventDefault();
             keepFocus.current = false;
@@ -135,29 +130,5 @@ export function IconPicker({ value, onChange }: { value: string; onChange: (icon
         </button>
       ))}
     </div>
-  );
-}
-
-/** An `IconPicker` in a small panel anchored to whatever it wraps. Controlled by the caller. */
-export function IconPopover({
-  open,
-  onOpenChange,
-  value,
-  onChange,
-  children,
-}: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  value: string;
-  onChange: (icon: string) => void;
-  children: ReactNode;
-}) {
-  return (
-    <PopoverPrimitive.Root open={open} onOpenChange={onOpenChange}>
-      <PopoverPrimitive.Anchor>{children}</PopoverPrimitive.Anchor>
-      <PopoverContent align="start" className="w-auto">
-        <IconPicker value={value} onChange={onChange} />
-      </PopoverContent>
-    </PopoverPrimitive.Root>
   );
 }

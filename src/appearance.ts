@@ -1,15 +1,7 @@
 import { deriveAccent, isHex } from './colors';
 import type { ThemeName, ThemePref } from './types';
 
-/**
- * The themes that exist. Two (`ThemeName`): the
- * redesign draws `:root` (light) and `[data-theme='dark']` only, and
- * `grey-high`/`grey-low` are gone for good.
- *
- * A stored value that isn't one of these (or `system`) — an install that last
- * ran a four-theme build — falls through to the default rather than stamping
- * an attribute nothing responds to. The default is **system**: follow the OS.
- */
+/** A stored theme outside these (or `system`) falls back to the default, which is system: follow the OS. */
 const THEMES: ThemeName[] = ['light', 'dark'];
 
 export const SYSTEM_DARK_QUERY = '(prefers-color-scheme: dark)';

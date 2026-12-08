@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { type ReactNode, useLayoutEffect, useRef, useState } from 'react';
 import { cn } from '@/lib/utils';
 import { COLOR_CLASSES } from '../../colors';
 import { useApp } from '../../context/AppContext';
@@ -20,12 +20,14 @@ const CELL_VARIANTS = {
     liveBg: 'bg-surface',
     dayRow: 'flex items-start justify-between mb-xs',
     dayNumber: 'text-xs font-semibold',
-    chips: 'gap-[2px] mt-auto text-xs',
+    chips: 'gap-[2px] justify-end text-xs',
     chip: 'text-xs font-semibold px-xs py-[2px] overflow-hidden whitespace-nowrap border hover:shadow-pop',
     /* The time prefix only fits at desktop widths. */
     time: true,
     more: (n: number) => `+${n} more`,
+    /* In the chip column, so the overflow count costs a chip's row. */
     moreClass: 'pl-xs',
+    moreInline: true,
     /* The spanning bars: `top` clears the day-number row; the ends inset from the cell borders. */
     barTop: 'top-[2.125rem]',
     bar: 'font-bold px-xs',
@@ -44,6 +46,7 @@ const CELL_VARIANTS = {
     more: (n: number) => `+${n}`,
     /* Beside the day number, so the overflow count doesn't cost a chip's line. */
     moreClass: 'absolute top-0.5 right-0.5',
+    moreInline: false,
     barTop: 'top-5',
     bar: 'font-normal px-0.5',
     barStart: 'ml-px',
@@ -52,6 +55,39 @@ const CELL_VARIANTS = {
 } as const;
 
 export type MonthCellVariant = keyof typeof CELL_VARIANTS;
+
+/**
+ * How many chips a cell can show, measured rather than fixed: the chip column
+ * takes whatever the day number, span titles and bar lanes leave, which
+ * differs per week and with the window. `rows` is null until a chip has been
+ * measured, so a cell starts by drawing one chip to size by; the chip height
+ * is kept so a cell with no room (and so no chip) can still re-measure.
+ * `moreInline` reserves a row for the overflow count when it sits in the column.
+ */
+function useChipCapacity(total: number, moreInline: boolean) {
+  const ref = useRef<HTMLDivElement>(null);
+  const chipH = useRef(0);
+  const [rows, setRows] = useState<number | null>(null);
+
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || total === 0) return;
+    const measure = () => {
+      const chip = el.querySelector<HTMLElement>('[data-chip]');
+      if (chip) chipH.current = chip.offsetHeight;
+      if (!chipH.current) return;
+      const gap = Number.parseFloat(getComputedStyle(el).rowGap) || 0;
+      setRows(Math.floor((el.clientHeight + gap) / (chipH.current + gap)));
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [total]);
+
+  const shown = rows === null ? Math.min(total, 1) : total <= rows ? total : Math.max(rows - (moreInline ? 1 : 0), 0);
+  return { ref, shown };
+}
 
 /** One day of the month grid: the cell body both layouts draw. */
 export function MonthCell({
@@ -77,6 +113,8 @@ export function MonthCell({
   const { colorOf, iconOf } = useApp();
   const v = CELL_VARIANTS[variant];
   const dim = dimCell(cell);
+  const { ref: chipsRef, shown } = useChipCapacity(cell.pills.length, v.moreInline);
+  const hidden = cell.pills.length - shown;
 
   const chip = (o: Occurrence): ReactNode => {
     const c = COLOR_CLASSES[colorOf(o.seed)];
@@ -85,6 +123,7 @@ export function MonthCell({
     return (
       <div
         key={o.key}
+        data-chip=""
         onClick={(e) => {
           e.stopPropagation();
           onEdit(o);
@@ -161,13 +200,14 @@ export function MonthCell({
         <div style={{ height: `calc(var(--spacing-lane-row) * ${week.barLaneCount})` }} />
       )}
 
-      {/* Chips. Past/outside days dull their chips as one group rather than
-          each chip computing its own dim — the wrapper isn't absolutely
-          positioned, so opacity here doesn't disturb the overlay layers
-          (BarsOverlay/SpanCorners) painted outside it. */}
-      <div className={cn('flex flex-col overflow-hidden', v.chips, dim && 'opacity-50')}>
-        {cell.shownOccs.map(chip)}
-        {cell.hiddenCount > 0 && (
+      {/* Chips, as many as the rest of the cell fits (`useChipCapacity`
+          measures this column). Past/outside days dull their chips as one
+          group rather than each chip computing its own dim — the wrapper isn't
+          absolutely positioned, so opacity here doesn't disturb the overlay
+          layers (BarsOverlay/SpanCorners) painted outside it. */}
+      <div ref={chipsRef} className={cn('flex flex-1 min-h-0 flex-col overflow-hidden', v.chips, dim && 'opacity-50')}>
+        {cell.pills.slice(0, shown).map(chip)}
+        {hidden > 0 && (
           <button
             type="button"
             onClick={(e) => {
@@ -179,7 +219,7 @@ export function MonthCell({
               v.moreClass,
             )}
           >
-            {v.more(cell.hiddenCount)}
+            {v.more(hidden)}
           </button>
         )}
       </div>

@@ -1,87 +1,44 @@
+import { ToggleGroup } from 'radix-ui';
 import type * as React from 'react';
-
 import { cn } from '@/lib/utils';
 
-export interface SegmentedOption<T extends string> {
-  value: T;
-  label: React.ReactNode;
-}
-
-export interface SegmentedProps<T extends string> {
-  options: SegmentedOption<T>[];
-  value: T;
-  onChange: (value: T) => void;
-  className?: string;
-  /** Stretch across the container, each option an equal share. */
-  fill?: boolean;
-  'aria-label'?: string;
-}
-
 /**
- * A row of square options sharing one border, active in solid purple.
- *
- * The options collapse their shared edge with `-ml-px` rather than the group
- * drawing dividers, so the active option's purple border sits on top of its
- * neighbour's gray one instead of beside it — with no radius there is nothing
- * else hiding a doubled 2px seam.
- *
- * Arrow keys move between options: it is a radio group, so a Tab should land
- * on the group once, not once per choice.
+ * A row of square options sharing one border, the active one in solid accent.
+ * The options collapse their shared edge with `-ml-px` so the active border sits
+ * on top of its neighbour's instead of beside it. Radix owns the roving focus
+ * (one Tab stop, arrows move) and the `data-state` the paint reads.
  */
 export function Segmented<T extends string>({
   options,
   value,
   onChange,
   className,
-  fill,
   ...props
-}: SegmentedProps<T>) {
-  const move = (delta: number) => {
-    const i = options.findIndex((o) => o.value === value);
-    if (i < 0) return;
-    const next = options[(i + delta + options.length) % options.length];
-    onChange(next.value);
-  };
-
+}: {
+  options: { value: T; label: React.ReactNode }[];
+  value: T;
+  onChange: (value: T) => void;
+  className?: string;
+  'aria-label'?: string;
+}) {
   return (
-    <div
-      role="radiogroup"
-      data-slot="segmented"
-      className={cn(fill ? 'flex w-full' : 'inline-flex', className)}
-      onKeyDown={(e) => {
-        if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
-          e.preventDefault();
-          move(1);
-        } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
-          e.preventDefault();
-          move(-1);
-        }
-      }}
+    <ToggleGroup.Root
+      type="single"
+      value={value}
+      // Clicking the active option reports ''; a segmented control always has one on.
+      onValueChange={(v) => v && onChange(v as T)}
+      className={cn('inline-flex', className)}
       {...props}
     >
-      {options.map((option) => {
-        const active = option.value === value;
-        return (
-          <button
-            key={option.value}
-            type="button"
-            role="radio"
-            aria-checked={active}
-            tabIndex={active ? 0 : -1}
-            onClick={() => onChange(option.value)}
-            className={cn(
-              'relative -ml-px cursor-pointer border px-3 py-2 first:ml-0',
-              fill && 'flex-1 min-w-0 px-1',
-              'text-sm font-semibold leading-none transition-colors duration-150',
-              active
-                ? 'z-10 border-accent bg-accent text-on-accent'
-                : 'border-line bg-surface text-ink-secondary hover:bg-subtle hover:text-ink',
-            )}
-          >
-            {option.label}
-          </button>
-        );
-      })}
-    </div>
+      {options.map((option) => (
+        <ToggleGroup.Item
+          key={option.value}
+          value={option.value}
+          className="relative -ml-px cursor-pointer border border-line bg-surface px-3 py-2 text-sm font-semibold leading-none text-ink-secondary transition-colors duration-150 first:ml-0 hover:bg-subtle hover:text-ink data-[state=on]:z-10 data-[state=on]:border-accent data-[state=on]:bg-accent data-[state=on]:text-on-accent"
+        >
+          {option.label}
+        </ToggleGroup.Item>
+      ))}
+    </ToggleGroup.Root>
   );
 }

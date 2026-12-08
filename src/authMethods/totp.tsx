@@ -321,4 +321,4 @@ function TotpAction({ ctx }: { ctx: AuthMethodContext }) {
   );
 }
 
-export const totpMethod: AuthMethod = { id: 'totp', order: 30, load, Action: TotpAction };
+export const totpMethod: AuthMethod = { id: 'totp', load, Action: TotpAction };

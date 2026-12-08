@@ -1,93 +1,56 @@
 import { useState } from 'react';
 import { cn } from '@/lib/utils';
+import { MOBILE_WEEK_DAYS } from '../calendarNav';
 import { useApp } from '../context/AppContext';
-import { fmt, parse, shortDate, weekOf } from '../dates';
-import type { Seed } from '../types';
+import { addDays, fmt, parse, shortDate } from '../dates';
 import { AddModal } from './AddModal';
 import { CalendarNav } from './calendar/CalendarNav';
-import { DayView } from './calendar/DayView';
 import { MonthView } from './calendar/MonthView';
 import { WeekView } from './calendar/WeekView';
+import { ListsView } from './ListsView';
 import { SearchPalette } from './search/SearchPalette';
-import { HabitsSection } from './todo/HabitsSection';
-import { TasksSection } from './todo/TasksSection';
 import { Icon } from './ui/icon';
-import { useInlineEdit } from './useInlineEdit';
 
-/** The phone header's square icon button — must match `CalendarNav`'s view picker so the bar's two corners agree. */
-const MOBILE_HEADER_BUTTON =
-  'flex size-8 shrink-0 cursor-pointer items-center justify-center border-0 bg-subtle p-0 text-ink transition-all active:bg-line';
-
-type MobileTab = 'dashboard' | 'habits' | 'tasks';
-
-/** The search scope each tab opens on. */
-const SEARCH_SCOPE = { dashboard: 'calendar', habits: 'habits', tasks: 'todos' } as const;
-
-const TABS: { tab: MobileTab; label: string; icon: string }[] = [
-  { tab: 'habits', label: 'Habits', icon: 'repeat' },
-  { tab: 'dashboard', label: 'Dashboard', icon: 'home' },
-  { tab: 'tasks', label: 'Tasks', icon: 'check_box' },
-];
-
-const TAB =
-  'flex min-h-11 flex-1 cursor-pointer flex-col items-center justify-center gap-1 border-0 bg-transparent p-2 text-xs font-semibold uppercase tracking-[0.04em] text-ink-muted transition-all active:bg-subtle';
-const SCREEN = 'flex w-full flex-col';
-/** A hairline of side padding, and room at the bottom for the tab bar and the add button. */
-const CONTENT = 'px-1 pt-1 pb-32';
+type Tab = 'calendar' | 'lists';
 
 /**
- * The phone's dashboard: a header, three tabbed screens (habits, the
- * calendar-plus-lists dashboard, tasks) and the bottom tab bar. `AppShell`
- * mounts it only under the phone breakpoint; the desktop has the month view
- * and `RightPanel` instead.
- *
- * The calendar takes a bounded height rather than `flex-1` — it has to stop
- * somewhere for the sections below it to be reachable by scrolling, and a
- * viewport-relative height keeps roughly the same amount of month visible on
- * any device.
+ * The phone: a top bar, the calendar or the lists, a + button and the two
+ * tabs. `AppShell` mounts it only under the phone breakpoint; the desktop
+ * has the month view with `RightPanel` beside it instead.
  */
 export function HomeView() {
-  const { calendarMode, currentMonth, selectedDate, setActiveView, firstDayOfWeek } = useApp();
-  const { setEditing, editModal } = useInlineEdit();
-  const [currentTab, setCurrentTab] = useState<MobileTab>('dashboard');
+  const { calendarMode, currentMonth, selectedDate, setActiveView } = useApp();
+  const [tab, setTab] = useState<Tab>('calendar');
   const [adding, setAdding] = useState(false);
-  const displayDate = () => {
-    if (calendarMode === 'month') {
-      return currentMonth.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
-    }
-    if (calendarMode === 'week') {
-      const week = weekOf(parse(selectedDate ?? fmt(new Date())), firstDayOfWeek);
-      return `${shortDate(week[0])} – ${shortDate(week[6])}`;
-    }
-    return parse(selectedDate ?? fmt(new Date())).toLocaleDateString(undefined, {
-      weekday: 'long',
-      month: 'long',
-      day: 'numeric',
-    });
-  };
+  const anchor = selectedDate ?? fmt(new Date());
+
+  let title = 'Lists';
+  if (tab === 'calendar') {
+    if (calendarMode === 'month')
+      title = currentMonth.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+    // the strip's left edge and the days on screen beside it
+    else if (calendarMode === 'week')
+      title = `${shortDate(anchor)} – ${shortDate(addDays(anchor, MOBILE_WEEK_DAYS - 1))}`;
+    else title = parse(anchor).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
+  }
 
   return (
     <div className="flex h-full w-full flex-col bg-page">
-      {/* Mobile Header: [calendar view] [date / tab name] [search, settings].
-          Both sides are two buttons wide so the title stays centred. */}
-      {/* Top bar */}
-      <div className="flex items-center justify-between text-center font-heading text-sm p-2 font-bold text-ink">
-        {/* Left side */}
-        <div className="flex flex-1 justify-start">{currentTab === 'dashboard' && <CalendarNav compact />}</div>
-        {/* Center panel */}
-        <div className="shrink-0 ">
-          {currentTab === 'dashboard' && displayDate()}
-          {currentTab === 'habits' && 'Habits'}
-          {currentTab === 'tasks' && 'Tasks'}
-        </div>
-        {/* Right side */}
+      {/* Top bar: [calendar view] [date / tab name] [search, settings]. Both
+          sides are two buttons wide so the title stays centred. */}
+      <div className="flex items-center justify-between p-2 text-center font-heading text-sm font-bold text-ink">
+        <div className="flex flex-1 justify-start">{tab === 'calendar' && <CalendarNav compact />}</div>
+        <div className="shrink-0">{title}</div>
         <div className="flex flex-1 justify-end gap-2">
-          <SearchPalette scope={SEARCH_SCOPE[currentTab]} compact className={MOBILE_HEADER_BUTTON} />
-          {/* The only route to Settings on a phone: the sidebar and bottom bar
-              are `max-md:hidden`, and the tab row has no slot. */}
+          <SearchPalette
+            scope={tab}
+            compact
+            className="icon-btn size-8 border-0 bg-subtle text-ink-muted active:bg-line"
+          />
+          {/* The only route to Settings on a phone: the sidebar and bottom bar are `max-md:hidden`. */}
           <button
             type="button"
-            className={MOBILE_HEADER_BUTTON}
+            className="icon-btn size-8 border-0 bg-subtle text-ink-muted active:bg-line"
             title="Settings"
             onClick={() => setActiveView('settings')}
           >
@@ -96,18 +59,23 @@ export function HomeView() {
         </div>
       </div>
 
-      {/* Screen Container */}
-      <div className="relative flex-1 overflow-x-hidden overflow-y-auto bg-page">
-        {currentTab === 'dashboard' && <DashboardScreen setEditing={setEditing} />}
-        {currentTab === 'habits' && <HabitsScreen setEditing={setEditing} />}
-        {currentTab === 'tasks' && <TasksScreen setEditing={setEditing} />}
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+        {tab === 'calendar' ? (
+          <div className="flex min-h-0 flex-1 flex-col bg-surface">
+            {calendarMode === 'month' && <MonthView isMobile />}
+            {calendarMode === 'week' && <WeekView visible={MOBILE_WEEK_DAYS} />}
+            {calendarMode === 'day' && <WeekView visible={1} />}
+          </div>
+        ) : (
+          <ListsView />
+        )}
       </div>
 
-      {/* Adding on the list tabs; the dashboard adds by tapping a day. */}
-      {currentTab !== 'dashboard' && (
+      {/* Adding on the Lists tab; the calendar adds by tapping a day. */}
+      {tab === 'lists' && (
         <button
           type="button"
-          title={currentTab === 'habits' ? 'New habit' : 'New to-do'}
+          title="New to-do"
           onClick={() => setAdding(true)}
           className="fixed right-4 bottom-19 z-20 flex size-12 cursor-pointer items-center justify-center border-0 bg-accent text-on-accent shadow-pop active:bg-accent-hover"
         >
@@ -115,86 +83,42 @@ export function HomeView() {
         </button>
       )}
 
-      {/* Bottom Tabs */}
-      <div className="fixed bottom-0 left-0 z-20 flex h-15 w-full items-center justify-around gap-2 border-t border-line bg-surface">
-        {TABS.map(({ tab, label, icon }) => (
-          <button
-            type="button"
-            key={tab}
-            className={cn(TAB, currentTab === tab && 'text-accent')}
-            onClick={() => setCurrentTab(tab)}
-            title={label}
-          >
-            <Icon name={icon} size="primary" />
-            <span>{label}</span>
-          </button>
-        ))}
+      <div className="flex h-15 shrink-0 items-center justify-around gap-2 border-t border-line bg-surface">
+        <TabButton tab="calendar" current={tab} onPick={setTab} icon="calendar_month" label="Calendar" />
+        <TabButton tab="lists" current={tab} onPick={setTab} icon="checklist" label="Lists" />
       </div>
 
-      {editModal}
-      {adding && (
-        // A habit starts today; a to-do starts undated, as the old quick-add did.
-        <AddModal
-          defaultDoable
-          defaultRepeating={currentTab === 'habits'}
-          defaultDate={currentTab === 'habits' ? fmt(new Date()) : ''}
-          onClose={() => setAdding(false)}
-        />
+      {/* A to-do starts undated, as the old quick-add did. */}
+      {adding && <AddModal defaultDoable defaultDate="" onClose={() => setAdding(false)} />}
+    </div>
+  );
+}
+
+function TabButton({
+  tab,
+  current,
+  onPick,
+  icon,
+  label,
+}: {
+  tab: Tab;
+  current: Tab;
+  onPick: (tab: Tab) => void;
+  icon: string;
+  label: string;
+}) {
+  return (
+    <button
+      type="button"
+      className={cn(
+        'flex min-h-11 flex-1 cursor-pointer flex-col items-center justify-center gap-1 border-0 bg-transparent p-2 text-xs font-semibold uppercase tracking-[0.04em] text-ink-muted transition-all active:bg-subtle',
+        current === tab && 'text-accent',
       )}
-    </div>
-  );
-}
-
-/**
- * The calendar body in its current mode. The phone's mode button rides in the
- * top bar, so there is no navigation row here.
- */
-function MobileCalendar() {
-  const { calendarMode } = useApp();
-  return (
-    <div className="flex flex-col h-full min-h-0 bg-surface">
-      {calendarMode === 'month' && <MonthView isMobile />}
-      {calendarMode === 'week' && <WeekView />}
-      {calendarMode === 'day' && <DayView />}
-    </div>
-  );
-}
-
-/** Dashboard screen: mini calendar + habits + tasks. */
-function DashboardScreen({ setEditing }: { setEditing: (s: Seed | null) => void }) {
-  return (
-    <div className={SCREEN}>
-      {/* Edge to edge: every pixel of side padding is a letter of an event
-          title that doesn't fit in a cell. */}
-      <div className="shrink-0 border-b border-line">
-        <MobileCalendar />
-      </div>
-      <div className={CONTENT}>
-        <HabitsSection onEdit={setEditing} />
-        <TasksSection onEdit={setEditing} />
-      </div>
-    </div>
-  );
-}
-
-/** Habits screen: full list of habits. */
-function HabitsScreen({ setEditing }: { setEditing: (s: Seed | null) => void }) {
-  return (
-    <div className={SCREEN}>
-      <div className={CONTENT}>
-        <HabitsSection onEdit={setEditing} />
-      </div>
-    </div>
-  );
-}
-
-/** Tasks screen: full list of tasks. */
-function TasksScreen({ setEditing }: { setEditing: (s: Seed | null) => void }) {
-  return (
-    <div className={SCREEN}>
-      <div className={CONTENT}>
-        <TasksSection onEdit={setEditing} />
-      </div>
-    </div>
+      onClick={() => onPick(tab)}
+      title={label}
+    >
+      <Icon name={icon} size="primary" />
+      <span>{label}</span>
+    </button>
   );
 }

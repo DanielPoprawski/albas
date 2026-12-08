@@ -1,6 +1,6 @@
 import * as chrono from 'chrono-node';
 import { useMemo } from 'react';
-import { fmt, hhmm } from './dates';
+import { fieldDate, fmt, hhmm } from './dates';
 
 export interface NlDateComponent {
   /** `YYYY-MM-DD` */
@@ -53,16 +53,8 @@ export function stripMatch(text: string, matched: { index: number; text: string 
   return out.replace(/\s{2,}/g, ' ').trim();
 }
 
-function dayLabel(dateStr: string): string {
-  return new Date(`${dateStr}T00:00:00`).toLocaleDateString(undefined, {
-    weekday: 'short',
-    day: 'numeric',
-    month: 'short',
-  });
-}
-
 function pointLabel(c: NlDateComponent): string {
-  return c.time ? `${dayLabel(c.date)} · ${c.time}` : dayLabel(c.date);
+  return c.time ? `${fieldDate(c.date)} · ${c.time}` : fieldDate(c.date);
 }
 
 /**
