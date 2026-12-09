@@ -1,7 +1,6 @@
 import { useApp } from '../../context/AppContext';
 import { InlineEditor } from '../InlineEditor';
 import { Icon } from '../ui/icon';
-import { useInlineEdit } from '../useInlineEdit';
 import { HabitCell } from './HabitCell';
 import { cycleCell, type HabitData, HISTORY_WEEKS, monthLabels } from './habitModel';
 
@@ -11,9 +10,8 @@ import { cycleCell, type HabitData, HISTORY_WEEKS, monthLabels } from './habitMo
  * "Advanced…" is the way into the full modal. Left-inset so the grid lines up
  * under the row's name.
  */
-export function HabitDrawer({ habit }: { habit: HabitData }) {
+export function HabitDrawer({ habit, onEdit }: { habit: HabitData; onEdit: () => void }) {
   const { toggleDone, setDone, colorOf } = useApp();
-  const { setEditing, editModal } = useInlineEdit();
   const { seed } = habit;
   const color = colorOf(seed);
   const labels = monthLabels(habit.cells, HISTORY_WEEKS);
@@ -22,14 +20,19 @@ export function HabitDrawer({ habit }: { habit: HabitData }) {
 
   return (
     <div className="flex flex-col gap-4 pl-[3.375rem] pr-3 pt-4 pb-4 bg-surface-hover max-md:pl-3">
-      <InlineEditor seed={seed} onAdvanced={() => setEditing(seed)} />
+      <InlineEditor seed={seed} onAdvanced={onEdit} />
       <div className="flex items-start gap-6 max-md:flex-col">
         <div className="flex flex-col gap-2 overflow-x-auto scrollbar-hide max-w-full">
-          <div className="flex w-max" aria-hidden>
+          <div
+            className="grid grid-flow-col gap-1 justify-start"
+            aria-hidden
+            // dynamic: one column per week of history, aligned with the heatmap below
+            style={{ gridTemplateColumns: `repeat(${HISTORY_WEEKS}, 0.6875rem)` }}
+          >
             {labels.map((label, i) => (
               <span
                 key={habit.cells[i * 7].dateStr}
-                className="w-[0.875rem] whitespace-nowrap overflow-visible text-micro leading-none uppercase tracking-wider text-ink-muted"
+                className="whitespace-nowrap overflow-visible text-micro leading-none uppercase tracking-wider text-ink-muted"
               >
                 {label}
               </span>
@@ -75,8 +78,6 @@ export function HabitDrawer({ habit }: { habit: HabitData }) {
           </span>
         </div>
       </div>
-
-      {editModal}
     </div>
   );
 }

@@ -84,6 +84,7 @@ export function PasswordLogin({ onSignedIn }: { onSignedIn: (session: Session) =
             onClick={() => {
               setUseRecoveryCode((v) => !v);
               setCode('');
+              setError(null);
             }}
           >
             {useRecoveryCode ? 'Use an authenticator code instead' : 'Use a recovery code instead'}

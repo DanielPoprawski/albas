@@ -220,7 +220,7 @@ function HabitsBlock({
                           draggable={draggable}
                           dense={dense}
                         >
-                          {open && <HabitDrawer habit={habit} />}
+                          {open && <HabitDrawer habit={habit} onEdit={() => row.onEdit(seed)} />}
                         </HabitRow>
                       );
                     })}

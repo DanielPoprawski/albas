@@ -175,10 +175,12 @@ pub(crate) fn apply_sync(
     let mut seq: i64 = tx.query_row("SELECT COALESCE(MAX(seq), 0) FROM rows", [], |r| r.get(0))?;
 
     for c in &req.changes {
-        seq += 1;
+        let next_seq = seq + 1;
         // The WHERE on DO UPDATE is the last-write-wins rule: an edit older than
-        // what we already hold is dropped, and the wasted seq is harmless.
-        tx.execute(
+        // what we already hold is dropped, and only an accepted write advances `seq`
+        // (returning a phantom seq on a no-op would make this client skip another
+        // writer's next row at that same seq).
+        let changed = tx.execute(
             "INSERT INTO rows (account_id, tbl, pk, payload, updated_at, deleted, seq)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
              ON CONFLICT(account_id, tbl, pk) DO UPDATE SET
@@ -194,9 +196,12 @@ pub(crate) fn apply_sync(
                 c.payload.to_string(),
                 c.updated_at,
                 c.deleted as i64,
-                seq
+                next_seq
             ],
         )?;
+        if changed > 0 {
+            seq = next_seq;
+        }
     }
 
     // The push's last seq is the watermark; a fresh MAX(seq) query would say

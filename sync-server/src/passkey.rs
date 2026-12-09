@@ -58,12 +58,18 @@ struct PendingAuth {
 #[derive(Default)]
 pub(crate) struct Pending {
     regs: Mutex<HashMap<String, PendingReg>>,
+    self_regs: Mutex<HashMap<String, PendingReg>>,
     auths: Mutex<HashMap<String, PendingAuth>>,
 }
 
 impl Pending {
-    fn put_reg(&self, id: String, info: RegInfo, state: PasskeyRegistration) {
-        let mut m = self.regs.lock().unwrap();
+    fn put_reg_in(
+        map: &Mutex<HashMap<String, PendingReg>>,
+        id: String,
+        info: RegInfo,
+        state: PasskeyRegistration,
+    ) {
+        let mut m = map.lock().unwrap();
         let now = now_ms();
         m.retain(|_, v| v.expires_at > now);
         m.insert(
@@ -75,11 +81,26 @@ impl Pending {
             },
         );
     }
-    fn take_reg(&self, id: &str) -> Option<(RegInfo, PasskeyRegistration)> {
-        let mut m = self.regs.lock().unwrap();
+    fn take_reg_from(
+        map: &Mutex<HashMap<String, PendingReg>>,
+        id: &str,
+    ) -> Option<(RegInfo, PasskeyRegistration)> {
+        let mut m = map.lock().unwrap();
         let now = now_ms();
         m.retain(|_, v| v.expires_at > now);
         m.remove(id).map(|p| (p.info, p.state))
+    }
+    fn put_reg(&self, id: String, info: RegInfo, state: PasskeyRegistration) {
+        Self::put_reg_in(&self.regs, id, info, state);
+    }
+    fn take_reg(&self, id: &str) -> Option<(RegInfo, PasskeyRegistration)> {
+        Self::take_reg_from(&self.regs, id)
+    }
+    fn put_self_reg(&self, id: String, info: RegInfo, state: PasskeyRegistration) {
+        Self::put_reg_in(&self.self_regs, id, info, state);
+    }
+    fn take_self_reg(&self, id: &str) -> Option<(RegInfo, PasskeyRegistration)> {
+        Self::take_reg_from(&self.self_regs, id)
     }
     fn put_auth(&self, id: String, state: DiscoverableAuthentication) {
         let mut m = self.auths.lock().unwrap();
@@ -413,7 +434,7 @@ pub(crate) async fn add_passkey_start(
         .start_passkey_registration(random_uuid(), &info.name, &info.name, exclude)
         .map_err(|e| internal(format!("could not start registration: {e:?}")))?;
     let reg_id = random_token();
-    state.pending.put_reg(reg_id.clone(), info, reg_state);
+    state.pending.put_self_reg(reg_id.clone(), info, reg_state);
     Ok(Json(json!({ "regId": reg_id, "options": options })))
 }
 
@@ -440,7 +461,7 @@ pub(crate) async fn add_passkey_finish(
     Json(req): Json<AddPasskeyFinishReq>,
 ) -> Result<Json<Value>, Rejection> {
     let webauthn = webauthn_of(&state)?;
-    let (info, reg_state) = state.pending.take_reg(&req.reg_id).ok_or((
+    let (info, reg_state) = state.pending.take_self_reg(&req.reg_id).ok_or((
         StatusCode::GONE,
         "This registration attempt expired — start again.".into(),
     ))?;

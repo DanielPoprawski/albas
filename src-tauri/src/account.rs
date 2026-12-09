@@ -127,26 +127,16 @@ fn adopt_session(
     name: &str,
 ) -> Result<(), String> {
     let db = app.state::<Db>();
-    {
-        let mut guard = db.0.lock().map_err(err)?;
-        let tx = guard.transaction().map_err(err)?;
-        reset_session_rows(&tx, name).map_err(err)?;
-        db::write_setting(&tx, URL_SETTING, &format!("{base}/sync")).map_err(err)?;
-        tx.commit().map_err(err)?;
-    }
-    // Outside the transaction/lock above: `token_store::set` takes its own
-    // lock on `db.0` (for the marker write on mobile, or just the marker on
-    // desktop) and, on desktop, talks to the OS keyring — neither belongs
-    // inside a SQLite transaction. If storing the token fails (no Secret
-    // Service on a bare Linux box, say) the account name written above must
-    // not survive on its own, or the UI reads as signed in with no credential.
-    if let Err(e) = crate::token_store::set(&db, token) {
-        let _ = clear_session(&db);
-        return Err(format!(
-            "Signed in, but the token could not be stored on this device: {e}"
-        ));
-    }
-    Ok(())
+    // Store the token first: on desktop this hits the OS keyring, which can fail
+    // on a bare Linux setup — doing it before touching SQLite ensures a keyring
+    // failure leaves any existing session and watermarks intact.
+    crate::token_store::set(&db, token)
+        .map_err(|e| format!("Signed in, but the token could not be stored on this device: {e}"))?;
+    let mut guard = db.0.lock().map_err(err)?;
+    let tx = guard.transaction().map_err(err)?;
+    reset_session_rows(&tx, name).map_err(err)?;
+    db::write_setting(&tx, URL_SETTING, &format!("{base}/sync")).map_err(err)?;
+    tx.commit().map_err(err)
 }
 
 /// Settings › Advanced: connect with a pasted bearer token (an operator-minted
@@ -306,8 +296,7 @@ pub async fn app_signin_start(
     screen: Option<String>,
 ) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let base = normalize_base(&url);
-        check_url(&base)?;
+        let base = signin_base(&url)?;
         // Whitelisted rather than interpolated: this ends up in a URL handed to
         // the system browser, so it must not be caller-controlled text.
         let screen = match screen.as_deref() {
@@ -340,6 +329,10 @@ pub async fn app_signin_start(
 #[tauri::command]
 pub async fn app_signin_poll(app: tauri::AppHandle, nonce: String) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
+        let nonce = nonce.trim();
+        if nonce.is_empty() || !nonce.chars().all(|c| c.is_ascii_hexdigit()) {
+            return Err("Invalid sign-in session.".into());
+        }
         let base = app
             .state::<AuthFlow>()
             .0

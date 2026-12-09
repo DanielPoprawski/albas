@@ -70,7 +70,8 @@ export function AppShell() {
 
   // Remind about upcoming seeds on launch, then re-check periodically.
   // 5-minute cadence so short leads (10 min) can't fall between polls; each
-  // occurrence+lead fires at most once.
+  // occurrence+lead fires at most once. On Android this also (re)schedules the
+  // OS alarms, which is what fires while the app is in the background.
   useEffect(() => {
     if (!loaded) return; // don't notify against empty pre-load state
     const check = () => remindDue(allSeeds, firstDayOfWeek);

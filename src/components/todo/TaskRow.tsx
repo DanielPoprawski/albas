@@ -68,7 +68,7 @@ export function TaskRow({
       aria-expanded={expanded}
       data-selected={selected || undefined}
       onClick={handleClick}
-      onKeyDown={(e) => onRowKey(e, () => onToggleExpand?.())}
+      onKeyDown={(e) => onRowKey(e, () => (coarse ? onEdit(task) : onToggleExpand?.()))}
       onContextMenu={onContextMenu}
       className={cn(
         'group flex flex-wrap items-center gap-2 px-3 py-2 cursor-pointer transition-colors hover:bg-subtle',

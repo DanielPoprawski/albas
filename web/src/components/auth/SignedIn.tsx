@@ -38,7 +38,7 @@ type Handoff =
 type TotpFlow =
   | { step: 'idle' }
   | { step: 'password' }
-  | { step: 'code'; secret: string; uri: string }
+  | { step: 'code'; secret: string }
   | { step: 'recovery-codes'; codes: string[] };
 
 function TotpSection({ token, onSessionDead }: { token: string; onSessionDead: () => void }) {
@@ -49,19 +49,38 @@ function TotpSection({ token, onSessionDead }: { token: string; onSessionDead: (
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const refresh = () => {
+  const refresh = (isCancelled?: () => boolean) => {
     getTotpStatus(token)
-      .then(setStatus)
+      .then((s) => {
+        if (!isCancelled?.()) {
+          setStatus(s);
+          setError(null);
+        }
+      })
       .catch((err) => {
+        if (isCancelled?.()) return;
         if (isDeadSession(err)) return onSessionDead();
         setError(err instanceof Error ? err.message : String(err));
       });
   };
-  useEffect(refresh, [token]);
+  useEffect(() => {
+    let cancelled = false;
+    refresh(() => cancelled);
+    return () => {
+      cancelled = true;
+    };
+  }, [token]);
 
   const startEnroll = () => {
     setFlow({ step: 'password' });
     setPassword('');
+    setError(null);
+  };
+
+  const cancelEnroll = () => {
+    setFlow({ step: 'idle' });
+    setPassword('');
+    setCode('');
     setError(null);
   };
 
@@ -70,8 +89,9 @@ function TotpSection({ token, onSessionDead }: { token: string; onSessionDead: (
     setBusy(true);
     setError(null);
     try {
-      const { secret, uri } = await enrollTotp(token, password);
-      setFlow({ step: 'code', secret, uri });
+      const { secret } = await enrollTotp(token, password);
+      setFlow({ step: 'code', secret });
+      setPassword('');
       setCode('');
     } catch (err) {
       setError(
@@ -106,6 +126,7 @@ function TotpSection({ token, onSessionDead }: { token: string; onSessionDead: (
       setFlow({ step: 'idle' });
       refresh();
     } catch (err) {
+      if (isDeadSession(err)) return onSessionDead();
       setError(err instanceof Error ? err.message : "Couldn't turn off two-factor authentication.");
     } finally {
       setBusy(false);
@@ -144,7 +165,7 @@ function TotpSection({ token, onSessionDead }: { token: string; onSessionDead: (
           <button type="submit" className="btn-primary" disabled={busy}>
             {busy ? 'Working…' : 'Continue'}
           </button>
-          <button type="button" className="btn-text" onClick={() => setFlow({ step: 'idle' })}>
+          <button type="button" className="btn-text" onClick={cancelEnroll}>
             Cancel
           </button>
         </div>
@@ -155,8 +176,8 @@ function TotpSection({ token, onSessionDead }: { token: string; onSessionDead: (
   if (flow.step === 'code') {
     return (
       <form onSubmit={submitCode} className="passkey-note">
-        Scan this into your authenticator app (Google Authenticator, 1Password, …), or enter the secret manually, then
-        enter the 6-digit code it shows:
+        Enter this secret into your authenticator app (Google Authenticator, 1Password, …), then enter the 6-digit code
+        it shows:
         <div className="code-block mt-2">{flow.secret}</div>
         <div className="form-group">
           <input
@@ -174,7 +195,7 @@ function TotpSection({ token, onSessionDead }: { token: string; onSessionDead: (
           <button type="submit" className="btn-primary" disabled={busy}>
             {busy ? 'Verifying…' : 'Confirm'}
           </button>
-          <button type="button" className="btn-text" onClick={() => setFlow({ step: 'idle' })}>
+          <button type="button" className="btn-text" onClick={cancelEnroll}>
             Cancel
           </button>
         </div>
@@ -229,16 +250,25 @@ export function SignedIn({
     onSessionExpired();
   };
 
-  const refreshPasskeys = () => {
+  const refreshPasskeys = (isCancelled?: () => boolean) => {
     listPasskeys(session.token)
-      .then(setPasskeys)
+      .then((list) => {
+        if (!isCancelled?.()) setPasskeys(list);
+      })
       .catch((err) => {
+        if (isCancelled?.()) return;
         if (isDeadSession(err)) return sessionDead();
         setPasskeyError(String(err?.message ?? err));
       });
   };
 
-  useEffect(refreshPasskeys, [session.token]);
+  useEffect(() => {
+    let cancelled = false;
+    refreshPasskeys(() => cancelled);
+    return () => {
+      cancelled = true;
+    };
+  }, [session.token]);
 
   const onAddPasskey = async () => {
     setPasskeyBusy(true);

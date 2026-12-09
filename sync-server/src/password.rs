@@ -318,6 +318,7 @@ pub(crate) fn verify_account_password(
     account_id: i64,
     password: &str,
 ) -> Result<(), Rejection> {
+    lockout::check(conn, account_id, "password")?;
     let Some(hash) = stored_hash(conn, account_id)? else {
         return Err((
             StatusCode::CONFLICT,
@@ -325,8 +326,10 @@ pub(crate) fn verify_account_password(
         ));
     };
     if verify(password, &hash)? {
+        lockout::reset(conn, account_id, "password")?;
         Ok(())
     } else {
+        lockout::record_failure(conn, account_id, "password")?;
         Err((StatusCode::UNAUTHORIZED, "Incorrect password.".into()))
     }
 }

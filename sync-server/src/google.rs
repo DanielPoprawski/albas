@@ -417,7 +417,10 @@ async fn exchange_code(
     code: &str,
     code_verifier: &str,
 ) -> Result<String, Rejection> {
-    let client = reqwest::Client::new();
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(15))
+        .build()
+        .map_err(internal)?;
 
     let token_res = client
         .post(TOKEN_URL)
@@ -513,9 +516,10 @@ fn candidate_name(email: &str) -> String {
 /// Looks up the account this verified Google email belongs to, creating one
 /// if this is the first time it has signed in. See the module doc comment for
 /// the linking rule this implements. Returns `(account_id, account_name)`.
-fn find_or_create_account(conn: &Connection, email: &str) -> Result<(i64, String), Rejection> {
+fn find_or_create_account(conn: &mut Connection, email: &str) -> Result<(i64, String), Rejection> {
+    let tx = conn.transaction().map_err(internal)?;
     // Fast path: this email has signed in via Google before.
-    if let Some((id, name)) = conn
+    if let Some((id, name)) = tx
         .query_row(
             "SELECT id, name FROM accounts WHERE google_email = ?1",
             [email],
@@ -528,7 +532,7 @@ fn find_or_create_account(conn: &Connection, email: &str) -> Result<(i64, String
     }
 
     let candidate = candidate_name(email);
-    let existing: Option<i64> = conn
+    let existing: Option<i64> = tx
         .query_row(
             "SELECT id FROM accounts WHERE name = ?1",
             [&candidate],
@@ -537,29 +541,31 @@ fn find_or_create_account(conn: &Connection, email: &str) -> Result<(i64, String
         .optional()
         .map_err(internal)?;
 
-    match existing {
+    let created = match existing {
         // Someone already holds this name. Whether or not they set a password
         // is irrelevant — a passwordless account here is typically a passkey
         // account, and adopting it would hand this Google identity everything
         // that account has ever synced. Never adopt on a name match.
-        Some(_) => create_distinct_account(conn, &candidate, email),
+        Some(_) => create_distinct_account(&tx, &candidate, email)?,
         None => {
-            match conn.execute(
+            match tx.execute(
                 "INSERT INTO accounts (name, created_at, google_email) VALUES (?1, ?2, ?3)",
                 params![candidate, now_ms(), email],
             ) {
-                Ok(_) => Ok((conn.last_insert_rowid(), candidate)),
+                Ok(_) => (tx.last_insert_rowid(), candidate),
                 Err(rusqlite::Error::SqliteFailure(e, _))
                     if e.code == rusqlite::ErrorCode::ConstraintViolation =>
                 {
                     // Lost a race with someone else taking this exact name
                     // between the SELECT above and this INSERT.
-                    create_distinct_account(conn, &candidate, email)
+                    create_distinct_account(&tx, &candidate, email)?
                 }
-                Err(e) => Err(internal(e)),
+                Err(e) => return Err(internal(e)),
             }
         }
-    }
+    };
+    tx.commit().map_err(internal)?;
+    Ok(created)
 }
 
 /// Appends a numeric suffix to `candidate` until an unused account name is
@@ -570,8 +576,11 @@ fn create_distinct_account(
     candidate: &str,
     email: &str,
 ) -> Result<(i64, String), Rejection> {
+    // Suffix is at most "-999" (4 chars), so capping prefix at 60 keeps the
+    // generated name within account::NAME_RULE's 64-char limit.
+    let prefix: String = candidate.chars().take(60).collect();
     for suffix in 2..1000 {
-        let name = format!("{candidate}-{suffix}");
+        let name = format!("{prefix}-{suffix}");
         match conn.execute(
             "INSERT INTO accounts (name, created_at, google_email) VALUES (?1, ?2, ?3)",
             params![name, now_ms(), email],
@@ -802,11 +811,11 @@ mod tests {
     /// a second sign-in with the same email resolves back to the same one.
     #[test]
     fn first_login_creates_then_repeat_login_matches() {
-        let c = mem();
-        let (id1, name1) = find_or_create_account(&c, "alice@example.com").unwrap();
+        let mut c = mem();
+        let (id1, name1) = find_or_create_account(&mut c, "alice@example.com").unwrap();
         assert_eq!(name1, "alice");
 
-        let (id2, name2) = find_or_create_account(&c, "alice@example.com").unwrap();
+        let (id2, name2) = find_or_create_account(&mut c, "alice@example.com").unwrap();
         assert_eq!(id1, id2);
         assert_eq!(name2, "alice");
     }
@@ -817,7 +826,7 @@ mod tests {
     /// local account named `alice`.
     #[test]
     fn refuses_to_link_a_same_named_passwordless_account() {
-        let c = mem();
+        let mut c = mem();
         c.execute(
             "INSERT INTO accounts (name, created_at) VALUES ('alice', 0)",
             [],
@@ -825,7 +834,7 @@ mod tests {
         .unwrap();
         let existing_id = c.last_insert_rowid();
 
-        let (id, name) = find_or_create_account(&c, "alice@example.com").unwrap();
+        let (id, name) = find_or_create_account(&mut c, "alice@example.com").unwrap();
         assert_ne!(id, existing_id, "must not adopt the existing account");
         assert_ne!(name, "alice");
 
@@ -845,7 +854,7 @@ mod tests {
     /// created for the real, Google-verified email owner instead.
     #[test]
     fn refuses_to_link_a_same_named_account_with_a_password() {
-        let c = mem();
+        let mut c = mem();
         c.execute(
             "INSERT INTO accounts (name, created_at, password_hash) VALUES ('alice', 0, 'not-a-real-hash')",
             [],
@@ -853,7 +862,7 @@ mod tests {
         .unwrap();
         let password_account_id = c.last_insert_rowid();
 
-        let (id, name) = find_or_create_account(&c, "alice@example.com").unwrap();
+        let (id, name) = find_or_create_account(&mut c, "alice@example.com").unwrap();
         assert_ne!(
             id, password_account_id,
             "must not sign into the password-protected account"

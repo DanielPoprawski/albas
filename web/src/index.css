@@ -375,9 +375,6 @@ input::placeholder {
   padding: 12px 0;
   border-bottom: 1px solid var(--subtle);
 }
-.session-row:last-of-type {
-  border-bottom: none;
-}
 .session-label {
   font-size: 11px;
   font-weight: 700;

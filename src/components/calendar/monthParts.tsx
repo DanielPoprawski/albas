@@ -192,13 +192,13 @@ export function MonthCell({
         </span>
       </div>
 
-      <SpanTitles cell={cell} onEdit={onEdit} />
-
-      {/* space reserved for the spanning bars overlay */}
+      {/* space reserved for the spanning bars overlay (positioned right below the day row) */}
       {week.barLaneCount > 0 && (
         // dynamic: one lane-row per bar lane this week carries
         <div style={{ height: `calc(var(--spacing-lane-row) * ${week.barLaneCount})` }} />
       )}
+
+      <SpanTitles cell={cell} onEdit={onEdit} />
 
       {/* Chips, as many as the rest of the cell fits (`useChipCapacity`
           measures this column). Past/outside days dull their chips as one

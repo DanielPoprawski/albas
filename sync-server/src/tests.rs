@@ -263,15 +263,17 @@ fn rejected_write_leaves_seq_alone() {
     let mut c = mem(None);
     let acct = make_account(&c, "a");
     let tx = c.transaction().unwrap();
-    apply_sync(&tx, acct, &req(vec![change("events", "e", "{}", 500)])).unwrap();
+    let first = apply_sync(&tx, acct, &req(vec![change("events", "e", "{}", 500)])).unwrap();
     let seq_before: i64 = tx
         .query_row("SELECT seq FROM rows WHERE pk = 'e'", [], |r| r.get(0))
         .unwrap();
-    apply_sync(&tx, acct, &req(vec![change("events", "e", "{}", 400)])).unwrap();
+    let second = apply_sync(&tx, acct, &req(vec![change("events", "e", "{}", 400)])).unwrap();
     let seq_after: i64 = tx
         .query_row("SELECT seq FROM rows WHERE pk = 'e'", [], |r| r.get(0))
         .unwrap();
     assert_eq!(seq_before, seq_after);
+    assert_eq!(second.seq, first.seq);
+    assert_eq!(second.shared_seq, first.shared_seq);
 }
 
 /// The point of accounts: two people on one server, same table and pk,

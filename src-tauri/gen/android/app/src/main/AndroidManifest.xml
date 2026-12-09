@@ -1,9 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
-    <!-- Required from Android 13 (API 33) for the to-do / event reminders
-         AppShell polls for every 5 minutes. -->
+    <!-- Required from Android 13 (API 33) for the to-do / event reminders. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Reminders are exact alarms (src/notifications.ts); without these the
+         notification plugin falls back to inexact ones, up to an hour late.
+         USE_EXACT_ALARM is granted at install from API 33; API 31-32 use
+         SCHEDULE_EXACT_ALARM, on by default there. -->
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />
 
     <!-- AndroidTV support -->
     <uses-feature android:name="android.software.leanback" android:required="false" />

@@ -137,8 +137,10 @@ export function SearchPalette({
   const remPx =
     typeof document === 'undefined' ? 16 : Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
   const wantRem = s.selectedItems.length > 0 ? WIDTH_WITH_PANEL_REM : WIDTH_REM;
-  const width = Math.min(wantRem * remPx, anchor.viewport - 2 * EDGE_REM * remPx);
-  const left = Math.max(EDGE_REM * remPx, Math.min(anchor.cx - width / 2, anchor.viewport - EDGE_REM * remPx - width));
+  const viewport = anchor.viewport || (typeof window === 'undefined' ? wantRem * remPx : window.innerWidth);
+  const cx = anchor.viewport ? anchor.cx : viewport / 2;
+  const width = Math.max(0, Math.min(wantRem * remPx, viewport - 2 * EDGE_REM * remPx));
+  const left = Math.max(EDGE_REM * remPx, Math.min(cx - width / 2, viewport - EDGE_REM * remPx - width));
 
   const regexChip =
     s.plan.mode === 'regex'

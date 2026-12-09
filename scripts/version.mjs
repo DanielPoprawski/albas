@@ -68,6 +68,7 @@ if (!arg || !/^\d+\.\d+\.\d+$/.test(arg)) {
 }
 
 for (const t of targets) {
+  if (!existsSync(join(root, t.file))) continue;
   const before = read(t.file);
   const after = before.replace(t.re, (_, a, _old, c) => `${a}${arg}${c}`);
   if (before === after && current(t) !== arg) throw new Error(`failed to rewrite ${t.file}`);
@@ -77,12 +78,14 @@ for (const t of targets) {
 
 // versionCode is bumped, never set: Android refuses an install whose code is
 // not greater than the installed one.
-const props = read(PROPS);
-const code = Number(CODE_RE.exec(props)[2]) + 1;
-writeFileSync(
-  join(root, PROPS),
-  props.replace(CODE_RE, (_, k) => `${k}${code}`),
-);
-console.log(`  ${PROPS} -> versionCode ${code}`);
+if (existsSync(join(root, PROPS))) {
+  const props = read(PROPS);
+  const code = Number(CODE_RE.exec(props)[2]) + 1;
+  writeFileSync(
+    join(root, PROPS),
+    props.replace(CODE_RE, (_, k) => `${k}${code}`),
+  );
+  console.log(`  ${PROPS} -> versionCode ${code}`);
+}
 
 console.log(`\nnow tag it:  git tag v${arg}`);

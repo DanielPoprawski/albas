@@ -469,15 +469,21 @@ pub(crate) async fn enroll_confirm(
                     "Two-factor authentication is already turned on.".into(),
                 ));
             }
+            lockout::check(conn, auth.account_id, "totp")?;
             let secret_b32 = decrypt_secret(kek, &secret_enc)?;
             let totp = totp_from_secret(&secret_b32)?;
             let code = body.code.trim();
-            let ok = totp.check_current(code).map_err(internal)?;
-            if !ok {
+            let Some(step) = matching_step(&totp, code) else {
+                lockout::record_failure(conn, auth.account_id, "totp")?;
                 return Err((StatusCode::UNAUTHORIZED, CODE_WRONG.into()));
-            }
+            };
 
             let tx = conn.transaction().map_err(internal)?;
+            if let Err(e) = check_and_record_replay(&tx, auth.account_id, step) {
+                drop(tx);
+                lockout::record_failure(conn, auth.account_id, "totp")?;
+                return Err(e);
+            }
             tx.execute(
                 "UPDATE accounts SET totp_confirmed = 1 WHERE id = ?1",
                 [auth.account_id],
@@ -499,6 +505,7 @@ pub(crate) async fn enroll_confirm(
                 .map_err(internal)?;
             }
             tx.commit().map_err(internal)?;
+            lockout::reset(conn, auth.account_id, "totp")?;
 
             Ok(Json(json!({ "confirmed": true, "recoveryCodes": codes })))
         })
@@ -834,7 +841,8 @@ pub(crate) mod tests {
         };
         assert!(confirm("000000".into()).await.is_err());
 
-        let confirmed = confirm(code_for(&secret_b32)).await.unwrap().0;
+        let confirmed_code = code_for(&secret_b32);
+        let confirmed = confirm(confirmed_code.clone()).await.unwrap().0;
         assert_eq!(confirmed["confirmed"], true);
         let codes: Vec<String> = confirmed["recoveryCodes"]
             .as_array()
@@ -843,6 +851,14 @@ pub(crate) mod tests {
             .map(|v| v.as_str().unwrap().to_string())
             .collect();
         assert_eq!(codes.len(), 8);
+
+        // The code used to confirm enrollment must not be replayable at login.
+        {
+            let guard = state.conn.lock().unwrap();
+            assert!(
+                verify_if_enrolled(&guard, Some(KEK), id, Some(&confirmed_code), None).is_err()
+            );
+        }
 
         // Confirming again must not mint a second set of recovery codes.
         let again_err = confirm(code_for(&secret_b32)).await.unwrap_err();

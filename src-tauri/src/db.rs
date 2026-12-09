@@ -99,13 +99,14 @@ pub fn test_schema() -> String {
 }
 
 pub fn open(path: &std::path::Path) -> rusqlite::Result<Connection> {
-    let conn = Connection::open(path)?;
+    let mut conn = Connection::open(path)?;
     conn.pragma_update(None, "journal_mode", "WAL")?;
     let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    let tx = conn.transaction()?;
     if version < 1 {
-        conn.execute_batch(SCHEMA_META)?;
-        conn.execute_batch(SCHEMA_V5)?;
-        conn.execute_batch(SCHEMA_V10)?;
+        tx.execute_batch(SCHEMA_META)?;
+        tx.execute_batch(SCHEMA_V5)?;
+        tx.execute_batch(SCHEMA_V10)?;
     } else if version < 10 {
         // The pre-v10 ladder (tasks/habits/events → seeds) shipped in 1.11 and
         // was retired in 1.14 once every device had crossed it.
@@ -118,10 +119,11 @@ pub fn open(path: &std::path::Path) -> rusqlite::Result<Connection> {
     } else if version < 11 {
         // v11: tag keywords. The bump re-pushes every tag, so no server row
         // lacks the column (a pull would read one as a newer schema and park).
-        conn.execute_batch("ALTER TABLE tags ADD COLUMN keywords TEXT NOT NULL DEFAULT '';")?;
-        conn.execute("UPDATE tags SET updated_at = ?1", params![now_ms()])?;
+        tx.execute_batch("ALTER TABLE tags ADD COLUMN keywords TEXT NOT NULL DEFAULT '';")?;
+        tx.execute("UPDATE tags SET updated_at = ?1", params![now_ms()])?;
     }
-    conn.pragma_update(None, "user_version", CURRENT_VERSION)?;
+    tx.pragma_update(None, "user_version", CURRENT_VERSION)?;
+    tx.commit()?;
     repoint_default_server(&conn)?;
     Ok(conn)
 }
@@ -487,14 +489,14 @@ fn tombstone(conn: &Connection, table: &str, id: &str) -> rusqlite::Result<()> {
 /// none = to-do, else habit). Done rows go with their seeds, in one
 /// transaction with one `updated_at`, so the push after this carries the
 /// whole wipe as one batch of tombstones and other devices delete the same rows.
-fn wipe_seeds(conn: &Connection, kind: &str) -> Result<(), String> {
+fn wipe_seeds(conn: &mut Connection, kind: &str) -> Result<(), String> {
     let filter = match kind {
         "events" => "track = ''",
         "todos" => "track != '' AND json_extract(repeat, '$.type') = 'none'",
         "habits" => "track != '' AND json_extract(repeat, '$.type') != 'none'",
         other => return Err(format!("unknown seed kind {other:?}")),
     };
-    let tx = conn.unchecked_transaction().map_err(err)?;
+    let tx = conn.transaction().map_err(err)?;
     let now = now_ms();
     tx.execute(
         &format!(
@@ -514,7 +516,7 @@ fn wipe_seeds(conn: &Connection, kind: &str) -> Result<(), String> {
 
 #[tauri::command]
 pub fn delete_all(db: tauri::State<Db>, kind: String) -> Result<(), String> {
-    wipe_seeds(&*db.0.lock().map_err(err)?, &kind)
+    wipe_seeds(&mut *db.0.lock().map_err(err)?, &kind)
 }
 
 #[tauri::command]
@@ -638,8 +640,8 @@ mod tests {
 
     #[test]
     fn wipe_todos_leaves_habits() {
-        let c = conn();
-        wipe_seeds(&c, "todos").unwrap();
+        let mut c = conn();
+        wipe_seeds(&mut c, "todos").unwrap();
         assert_eq!(live(&c, "seeds", "id"), ["e1", "h1"]);
         assert_eq!(live(&c, "done", "seed_id"), ["h1"]);
         // A tombstone is a newer write: it must outrank the row it replaces.
@@ -653,23 +655,23 @@ mod tests {
 
     #[test]
     fn wipe_habits_leaves_todos() {
-        let c = conn();
-        wipe_seeds(&c, "habits").unwrap();
+        let mut c = conn();
+        wipe_seeds(&mut c, "habits").unwrap();
         assert_eq!(live(&c, "seeds", "id"), ["e1", "t1"]);
         assert_eq!(live(&c, "done", "seed_id"), ["t1"]);
     }
 
     #[test]
     fn wipe_events_leaves_doables() {
-        let c = conn();
-        wipe_seeds(&c, "events").unwrap();
+        let mut c = conn();
+        wipe_seeds(&mut c, "events").unwrap();
         assert_eq!(live(&c, "seeds", "id"), ["h1", "t1"]);
         assert_eq!(live(&c, "done", "seed_id"), ["h1", "t1"]);
     }
 
     #[test]
     fn wipe_rejects_unknown_kind() {
-        assert!(wipe_seeds(&conn(), "periods").is_err());
+        assert!(wipe_seeds(&mut conn(), "periods").is_err());
     }
 
     /// A database file `open()` can be pointed at, deleted with its WAL

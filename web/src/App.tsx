@@ -119,6 +119,7 @@ export function App() {
         session={session}
         appSession={appSession}
         onSignedOut={() => {
+          setExpired(false);
           setSession(null);
           navigate('splash');
         }}
@@ -146,7 +147,16 @@ export function App() {
         />
       );
     case 'register':
-      return <RegisterForm onNavigate={navigate} onSignedIn={setSession} appSession={appSession} />;
+      return (
+        <RegisterForm
+          onNavigate={navigate}
+          onSignedIn={(s) => {
+            setExpired(false);
+            setSession(s);
+          }}
+          appSession={appSession}
+        />
+      );
     case 'offline':
       return <OfflineInfo onNavigate={navigate} />;
     default:

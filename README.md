@@ -231,8 +231,10 @@ source of truth that silently drifts from what is actually deployed.
 
 ### Known gaps
 
-- To-do reminders fire at the to-do's `time` (09:00 when unset) on a due day, on the app's five-minute
-  poll — so up to five minutes late.
+- Reminders fire at the item's `time` (09:00 when unset) minus the lead. Android hands them to the OS
+  as exact alarms (`src/notifications.ts`), set while the app runs: a reboot or force-stop drops them
+  until the app is next opened, and a reminder that arrives by sync is set only then too. Desktop
+  reminds only while the app is open, on a five-minute poll — so up to five minutes late.
 - Settings' display name is read-only.
 - `Seed` has no `location`; the modal stores it as a `Location: …` first paragraph of the notes
   and `splitLocation()` reads it back on edit. Starter lists seed only on a fresh, signed-out install.
