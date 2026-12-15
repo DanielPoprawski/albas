@@ -101,28 +101,46 @@ fn set_share(
             "An account cannot share with itself.".into(),
         ));
     }
+    set_share_ids(&tx, me, grantee, grant).map_err(internal)?;
+    tx.commit().map_err(internal)?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+/// Inserts or removes a share row and bumps the grantee's `grant_rev` so its
+/// shared snapshot invalidates cleanly.
+pub(crate) fn set_share_ids(
+    conn: &Connection,
+    owner_id: i64,
+    grantee_id: i64,
+    grant: bool,
+) -> rusqlite::Result<()> {
     // The row's existence is the grant; the legacy `calendar`/`todos`
     // columns stay at their defaults and are never read.
     if grant {
-        tx.execute(
+        conn.execute(
             "INSERT INTO shares (owner_id, grantee_id) VALUES (?1, ?2)
              ON CONFLICT(owner_id, grantee_id) DO NOTHING",
-            params![me, grantee],
-        )
-        .map_err(internal)?;
+            params![owner_id, grantee_id],
+        )?;
     } else {
-        tx.execute(
+        conn.execute(
             "DELETE FROM shares WHERE owner_id = ?1 AND grantee_id = ?2",
-            params![me, grantee],
-        )
-        .map_err(internal)?;
+            params![owner_id, grantee_id],
+        )?;
     }
-    // Any grant change invalidates the grantee's shared snapshot.
-    tx.execute(
+    conn.execute(
         "UPDATE accounts SET grant_rev = grant_rev + 1 WHERE id = ?1",
-        [grantee],
-    )
-    .map_err(internal)?;
-    tx.commit().map_err(internal)?;
-    Ok(Json(json!({ "ok": true })))
+        [grantee_id],
+    )?;
+    Ok(())
+}
+
+/// Bumps `grant_rev` on every account receiving shares from `owner_id`.
+pub(crate) fn bump_grantees(conn: &Connection, owner_id: i64) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE accounts SET grant_rev = grant_rev + 1
+         WHERE id IN (SELECT grantee_id FROM shares WHERE owner_id = ?1)",
+        [owner_id],
+    )?;
+    Ok(())
 }

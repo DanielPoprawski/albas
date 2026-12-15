@@ -1,7 +1,7 @@
 import { cn } from '@/lib/utils';
 import { useApp } from '../../context/AppContext';
 import { bySort, GENERAL, isTask } from '../../seedLogic';
-import type { SearchItem } from '../search/types';
+import type { Seed } from '../../types';
 import { Select } from '../ui/select';
 import { BulkNotice, DeleteConfirm } from './BulkControls';
 import { plural, useBulkActions } from './useBulkActions';
@@ -13,27 +13,27 @@ import type { ListSelection } from './useListSelection';
  * the same callbacks the search palette's panel runs.
  */
 export function SelectionBar({
-  items,
+  seeds,
   selection,
   className,
 }: {
-  items: SearchItem[];
+  seeds: Seed[];
   selection: ListSelection;
   className?: string;
 }) {
   const { lists } = useApp();
-  const actions = useBulkActions(items);
-  const n = items.length;
+  const actions = useBulkActions(seeds);
+  const n = seeds.length;
   // A list and a due day are to-do things; a habit has neither.
-  const allTasks = items.every((i) => isTask(i.seed));
+  const allTasks = seeds.every((s) => isTask(s));
 
   const listOptions = [
     { value: '', label: GENERAL },
     ...[...lists].sort(bySort).map((l) => ({ value: l.id, label: l.name })),
   ];
   // The list every selected seed shares, or General when they differ.
-  const firstList = items[0]?.seed.list ?? '';
-  const common = items.every((i) => i.seed.list === firstList) ? firstList : '';
+  const firstList = seeds[0]?.list ?? '';
+  const common = seeds.every((s) => s.list === firstList) ? firstList : '';
 
   return (
     <div className={cn('panel mx-4 mb-4 flex flex-col', className)} role="region" aria-label="Selection">

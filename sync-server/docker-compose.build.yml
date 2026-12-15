@@ -5,4 +5,7 @@
 # Deploying from the registry needs only docker-compose.yml.
 services:
   albas-sync:
-    build: .
+    # The repo root: the server depends on ../mcp (see Dockerfile.dockerignore).
+    build:
+      context: ..
+      dockerfile: sync-server/Dockerfile

@@ -5,10 +5,10 @@ import { COLOR_CLASSES } from '../../colors';
 import { useApp } from '../../context/AppContext';
 import { addDays, diffDays, fmt, parse, WEEKDAYS, weekOf } from '../../dates';
 import { expandSeeds, type Occurrence } from '../../seedLogic';
-import { seedTitle, sharedOpacity, sharedTitleAttr } from '../../sharedLogic';
-import { Icon } from '../ui/icon';
+import { sharedOpacity, sharedTitleAttr } from '../../sharedLogic';
 import { DAY_COL, HourGrid } from './HourGrid';
 import { assignLanes, gridSeeds, laneCount, occDone, occKind, occToggleDate, weekSegments } from './monthModel';
+import { OccurrenceBody, SpanBars } from './monthParts';
 import { useOccurrenceModals } from './useOccurrenceModals';
 import { useSnapStrip } from './useSnapStrip';
 
@@ -157,7 +157,7 @@ function AllDaySection({
   today: string;
   onOpen: (o: Occurrence) => void;
 }) {
-  const { colorOf, iconOf, toggleDone } = useApp();
+  const { colorOf, toggleDone } = useApp();
   const longLanes = assignLanes(
     weekSegments(
       occurrences.filter((o) => occKind(o) === 'long'),
@@ -201,31 +201,14 @@ function AllDaySection({
             style={{ gridColumn: `${seg.startCol} / span ${seg.span}`, gridRow: lane + 1 }}
           />
         ))}
-        {barLanes.map(({ seg, lane }) => {
-          const icon = seg.startsHere ? iconOf(seg.item.seed) : null;
-          return (
-            <div
-              key={seg.item.key}
-              onClick={() => onOpen(seg.item)}
-              title={sharedTitleAttr(seg.item.seed)}
-              className={cn(
-                'cursor-pointer flex items-center gap-1 text-xs font-bold px-xs overflow-hidden whitespace-nowrap hover:opacity-90 hover:shadow-pop h-lane-h leading-(--spacing-lane-h) mb-0.5 text-on-accent',
-                COLOR_CLASSES[colorOf(seg.item.seed)].bg,
-                seg.startsHere && 'ml-1',
-                seg.endsHere && 'mr-1',
-              )}
-              // dynamic: grid placement, dimmed when shared
-              style={{
-                gridColumn: `${seg.startCol} / span ${seg.span}`,
-                gridRow: nLongLanes + lane + 1,
-                opacity: sharedOpacity(seg.item.seed),
-              }}
-            >
-              {icon && <Icon name={icon} size="micro" />}
-              {seg.startsHere ? seedTitle(seg.item.seed) : '…'}
-            </div>
-          );
-        })}
+        <SpanBars
+          lanes={barLanes}
+          rowOffset={nLongLanes}
+          barClassName="font-bold px-xs"
+          startClassName="ml-1"
+          endClassName="mr-1"
+          onEdit={onOpen}
+        />
         {days.map((dateStr, i) => {
           const dayChips = chips.filter((o) => o.startDate === dateStr);
           if (dayChips.length === 0) return null;
@@ -238,7 +221,6 @@ function AllDaySection({
             >
               {dayChips.slice(0, 3).map((o) => {
                 const c = COLOR_CLASSES[colorOf(o.seed)];
-                const icon = iconOf(o.seed);
                 const done = occDone(o);
                 return (
                   <div
@@ -254,19 +236,11 @@ function AllDaySection({
                     // dynamic: dimmed when shared
                     style={{ opacity: sharedOpacity(o.seed) }}
                   >
-                    {!o.seed.sharedBy && (
-                      <Icon
-                        name={done ? 'check_box' : 'check_box_outline_blank'}
-                        size="micro"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          toggleDone(o.seed.id, occToggleDate(o, today));
-                        }}
-                      />
-                    )}
-                    {icon && <Icon name={icon} size="micro" />}
-                    {/* IMPORTANT: Never truncate seed title */}
-                    <span className="min-w-0">{seedTitle(o.seed)}</span>
+                    <OccurrenceBody
+                      occ={o}
+                      done={done}
+                      onToggle={(occ) => toggleDone(occ.seed.id, occToggleDate(occ, today))}
+                    />
                   </div>
                 );
               })}

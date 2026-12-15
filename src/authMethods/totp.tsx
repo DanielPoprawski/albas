@@ -25,7 +25,8 @@
 import { QRCodeSVG } from 'qrcode.react';
 import { useEffect, useState } from 'react';
 import { errorMessage } from '@/lib/utils';
-import { apiError, apiRequest } from '../syncServer';
+import { AsyncMessage, useAsyncState } from '../components/settings/shared';
+import { apiJson } from '../syncServer';
 import type { AuthMethod, AuthMethodContext, AuthMethodRow } from './registry';
 
 interface TotpStatus {
@@ -33,12 +34,8 @@ interface TotpStatus {
   confirmed: boolean;
 }
 
-async function fetchStatus(ctx: AuthMethodContext): Promise<TotpStatus> {
-  const res = await apiRequest('GET', '/totp', undefined, ctx);
-  if (res.status < 200 || res.status >= 300) {
-    throw new Error(apiError(res, "Couldn't check two-factor status"));
-  }
-  return res.body as TotpStatus;
+function fetchStatus(ctx: AuthMethodContext): Promise<TotpStatus> {
+  return apiJson<TotpStatus>('GET', '/totp', "Couldn't check two-factor status", { fallback: ctx });
 }
 
 async function load(ctx: AuthMethodContext): Promise<AuthMethodRow[]> {
@@ -75,9 +72,7 @@ function TotpAction({ ctx }: { ctx: AuthMethodContext }) {
   // these again, only their hashes are stored from here on.
   const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
   const [copied, setCopied] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const { state: asyncState, setState: setAsyncState, run, busy } = useAsyncState();
 
   useEffect(() => {
     let cancelled = false;
@@ -90,67 +85,49 @@ function TotpAction({ ctx }: { ctx: AuthMethodContext }) {
         if (!cancelled) setStatus(s);
       })
       .catch((e) => {
-        if (!cancelled) setError(errorMessage(e, 'Network error.'));
+        if (!cancelled) setAsyncState({ kind: 'error', message: errorMessage(e, 'Network error.') });
       });
     return () => {
       cancelled = true;
     };
-    // Re-check whenever the token changes (sign-in/out); mutations below
-    // update `status` directly rather than re-running this effect.
-  }, [ctx.token, ctx.server]);
+  }, [ctx.token, ctx.server, setAsyncState]);
 
   function beginEnroll() {
     setAwaitingPassword(true);
     setPassword('');
-    setError(null);
-    setNotice(null);
+    setAsyncState({ kind: 'idle' });
   }
 
-  async function startEnroll() {
+  function startEnroll(e: React.FormEvent) {
+    e.preventDefault();
     if (!password) return;
-    setBusy(true);
-    setError(null);
-    try {
-      const res = await apiRequest('POST', '/totp/enroll', { password }, ctx);
-      if (res.status < 200 || res.status >= 300) {
-        throw new Error(apiError(res, "Couldn't start enrollment"));
-      }
-      const body = res.body as Enrollment;
+    void run('Starting…', async () => {
+      const body = await apiJson<Enrollment>('POST', '/totp/enroll', "Couldn't start enrollment", {
+        body: { password },
+        fallback: ctx,
+      });
       setEnrollment(body);
       setAwaitingPassword(false);
       setPassword('');
       setCode('');
-    } catch (e) {
-      setError(errorMessage(e, 'Network error.'));
-    } finally {
-      setBusy(false);
-    }
+    });
   }
 
-  async function confirm() {
+  function confirm(e: React.FormEvent) {
+    e.preventDefault();
     if (!enrollment) return;
-    setBusy(true);
-    setError(null);
-    try {
-      const res = await apiRequest('POST', '/totp/confirm', { code: code.trim() }, ctx);
-      if (res.status < 200 || res.status >= 300) {
-        throw new Error(apiError(res, "That code didn't work"));
-      }
-      const body = res.body as ConfirmResult;
+    void run('Confirming…', async () => {
+      const body = await apiJson<ConfirmResult>('POST', '/totp/confirm', "That code didn't work", {
+        body: { code: code.trim() },
+        fallback: ctx,
+      });
       setEnrollment(null);
       setCode('');
       setStatus({ enrolled: true, confirmed: true });
-      // Recovery codes are shown once, right here — the server never returns
-      // them again after this call. `notice` (the "turned on" line) is set
-      // once the user acknowledges having saved them, not before.
       setRecoveryCodes(body.recoveryCodes ?? []);
       setCopied(false);
       ctx.refresh();
-    } catch (e) {
-      setError(errorMessage(e, 'Network error.'));
-    } finally {
-      setBusy(false);
-    }
+    });
   }
 
   function cancelEnroll() {
@@ -158,7 +135,7 @@ function TotpAction({ ctx }: { ctx: AuthMethodContext }) {
     setEnrollment(null);
     setPassword('');
     setCode('');
-    setError(null);
+    setAsyncState({ kind: 'idle' });
   }
 
   async function copyRecoveryCodes() {
@@ -167,8 +144,6 @@ function TotpAction({ ctx }: { ctx: AuthMethodContext }) {
       await navigator.clipboard.writeText(text);
       setCopied(true);
     } catch {
-      // Some WebViews don't expose the Clipboard API to a `tauri://` origin
-      // — fall back to selecting the block's text so Ctrl/Cmd+C still works.
       const el = document.getElementById('totp-recovery-codes');
       if (el) {
         const range = document.createRange();
@@ -183,26 +158,16 @@ function TotpAction({ ctx }: { ctx: AuthMethodContext }) {
   function acknowledgeRecoveryCodes() {
     setRecoveryCodes(null);
     setCopied(false);
-    setNotice('Two-factor authentication is turned on.');
+    setAsyncState({ kind: 'ok', message: 'Two-factor authentication is turned on.' });
   }
 
-  async function turnOff() {
-    setBusy(true);
-    setError(null);
-    setNotice(null);
-    try {
-      const res = await apiRequest('DELETE', '/totp', undefined, ctx);
-      if (res.status < 200 || res.status >= 300) {
-        throw new Error(apiError(res, "Couldn't turn it off"));
-      }
+  function turnOff() {
+    void run('Turning off…', async () => {
+      await apiJson('DELETE', '/totp', "Couldn't turn it off", { fallback: ctx });
       setStatus({ enrolled: false, confirmed: false });
-      setNotice('Two-factor authentication is turned off.');
       ctx.refresh();
-    } catch (e) {
-      setError(errorMessage(e, 'Network error.'));
-    } finally {
-      setBusy(false);
-    }
+      return 'Two-factor authentication is turned off.';
+    });
   }
 
   if (recoveryCodes) {
@@ -232,37 +197,34 @@ function TotpAction({ ctx }: { ctx: AuthMethodContext }) {
 
   if (awaitingPassword) {
     return (
-      <div>
+      <form onSubmit={startEnroll} className="flex flex-col items-start gap-2">
         <p className="setting-desc">Confirm your password to start setting up two-factor authentication.</p>
-        <input
-          type="password"
-          autoComplete="current-password"
-          className="field-input max-w-[12.5rem]"
-          placeholder="Password"
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          disabled={busy}
-          autoFocus
-        />
-        <button
-          type="button"
-          className="button-primary"
-          onClick={() => void startEnroll()}
-          disabled={busy || password.length === 0}
-        >
-          {busy ? 'Starting...' : 'Continue'}
-        </button>
-        <button type="button" className="button-small" onClick={cancelEnroll} disabled={busy}>
-          Cancel
-        </button>
-        {error && <p className="setting-desc">{error}</p>}
-      </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            type="password"
+            autoComplete="current-password"
+            className="field-input max-w-[12.5rem]"
+            placeholder="Password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            disabled={busy}
+            autoFocus
+          />
+          <button type="submit" className="button-primary" disabled={busy || password.length === 0}>
+            {busy ? 'Starting...' : 'Continue'}
+          </button>
+          <button type="button" className="button-small" onClick={cancelEnroll} disabled={busy}>
+            Cancel
+          </button>
+        </div>
+        <AsyncMessage state={asyncState} />
+      </form>
     );
   }
 
   if (enrollment) {
     return (
-      <div>
+      <form onSubmit={confirm} className="flex flex-col items-start gap-2">
         <p className="setting-desc">
           Scan this with an authenticator app (Google Authenticator, Authy, 1Password, ...), or enter the code below
           manually.
@@ -271,42 +233,34 @@ function TotpAction({ ctx }: { ctx: AuthMethodContext }) {
         <p className="setting-desc">
           Manual entry: <code>{enrollment.secret}</code>
         </p>
-        <input
-          type="text"
-          inputMode="numeric"
-          autoComplete="one-time-code"
-          className="field-input max-w-[12.5rem]"
-          placeholder="6-digit code"
-          value={code}
-          onChange={(e) => setCode(e.target.value)}
-          disabled={busy}
-        />
-        <button
-          type="button"
-          className="button-primary"
-          onClick={() => void confirm()}
-          disabled={busy || code.trim().length === 0}
-        >
-          {busy ? 'Confirming...' : 'Confirm'}
-        </button>
-        <button type="button" className="button-small" onClick={cancelEnroll} disabled={busy}>
-          Cancel
-        </button>
-        {error && <p className="setting-desc">{error}</p>}
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            type="text"
+            inputMode="numeric"
+            autoComplete="one-time-code"
+            className="field-input max-w-[12.5rem]"
+            placeholder="6-digit code"
+            value={code}
+            onChange={(e) => setCode(e.target.value)}
+            disabled={busy}
+          />
+          <button type="submit" className="button-primary" disabled={busy || code.trim().length === 0}>
+            {busy ? 'Confirming...' : 'Confirm'}
+          </button>
+          <button type="button" className="button-small" onClick={cancelEnroll} disabled={busy}>
+            Cancel
+          </button>
+        </div>
+        <AsyncMessage state={asyncState} />
         <p className="setting-desc">{SCOPE_NOTE}</p>
-      </div>
+      </form>
     );
   }
 
   return (
     <div>
       {status?.confirmed ? (
-        <button
-          type="button"
-          className="button-small button-danger"
-          onClick={() => void turnOff()}
-          disabled={!ctx.token || busy}
-        >
+        <button type="button" className="button-small button-danger" onClick={turnOff} disabled={!ctx.token || busy}>
           {busy ? 'Turning off...' : 'Turn off'}
         </button>
       ) : (
@@ -314,8 +268,7 @@ function TotpAction({ ctx }: { ctx: AuthMethodContext }) {
           {busy ? 'Starting...' : 'Set up two-factor authentication'}
         </button>
       )}
-      {error && <p className="setting-desc">{error}</p>}
-      {notice && <p className="setting-desc">{notice}</p>}
+      <AsyncMessage state={asyncState} />
       <p className="setting-desc">{SCOPE_NOTE}</p>
     </div>
   );

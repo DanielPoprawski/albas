@@ -1,10 +1,21 @@
 mod account;
 mod db;
+#[cfg(desktop)]
+pub mod mcp;
 mod sync;
 mod token_store;
 
 use std::sync::Mutex;
 use tauri::Manager;
+
+/// Runs blocking ureq/SQLite work off Tauri's async worker threads.
+pub(crate) async fn blocking<T: Send + 'static>(
+    f: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(f)
+        .await
+        .map_err(db::err)?
+}
 
 /// Fetch an iCalendar feed (e.g. Google Calendar's "secret address in iCal
 /// format") server-side, since the WebView's CORS policy blocks it.
@@ -13,16 +24,15 @@ async fn fetch_ics(url: String) -> Result<String, String> {
     if !url.starts_with("https://") {
         return Err("URL must start with https://".into());
     }
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(move || {
         ureq::get(&url)
             .timeout(std::time::Duration::from_secs(30))
             .call()
-            .map_err(|e| e.to_string())?
+            .map_err(db::err)?
             .into_string()
-            .map_err(|e| e.to_string())
+            .map_err(db::err)
     })
     .await
-    .map_err(|e| e.to_string())?
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -59,6 +69,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             db::load_state,
+            db::external_changes,
             db::save_seed,
             db::delete_seed,
             db::set_done,

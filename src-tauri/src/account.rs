@@ -5,10 +5,11 @@
 //! talks to the sync server happens over ureq, exactly like `sync.rs` — the
 //! WebView never contacts the server, so it needs no CORS.
 
+use crate::blocking;
 use crate::db::{self, Db, err};
 use crate::sync::{
     ACCOUNT_SETTING, DEFAULT_URL, META_GRANT_REV, META_PULL_SEQ, META_PUSH_AT, META_SHARED_SEQ,
-    URL_SETTING, check_url,
+    URL_SETTING, check_url, sync_url,
 };
 use serde_json::{Value, json};
 use std::sync::Mutex;
@@ -32,30 +33,26 @@ fn normalize_base(url: &str) -> String {
     base
 }
 
-/// POSTs JSON and returns the parsed response, surfacing the server's plain
-/// text error message (our Axum handlers reply with one) instead of a bare
-/// status code.
-fn post_json(url: &str, token: Option<&str>, body: &Value) -> Result<Value, String> {
-    let mut req = ureq::post(url).timeout(Duration::from_secs(30));
+fn http_json(
+    method: &str,
+    url: &str,
+    token: Option<&str>,
+    body: Option<&Value>,
+) -> Result<Value, String> {
+    let mut req = ureq::request(method, url).timeout(Duration::from_secs(30));
     if let Some(t) = token {
         req = req.set("Authorization", &format!("Bearer {t}"));
     }
-    match req.send_json(body) {
+    let res = match body {
+        Some(b) => req.send_json(b),
+        None => req.call(),
+    };
+    match res {
         Ok(r) => r
             .into_json()
             .map_err(|e| format!("Bad response from server: {e}")),
         Err(e) => Err(friendly(e)),
     }
-}
-
-fn get_json(url: &str, token: &str) -> Result<Value, String> {
-    ureq::get(url)
-        .set("Authorization", &format!("Bearer {token}"))
-        .timeout(Duration::from_secs(30))
-        .call()
-        .map_err(friendly)?
-        .into_json()
-        .map_err(|e| format!("Bad response from server: {e}"))
 }
 
 fn friendly(e: ureq::Error) -> String {
@@ -82,14 +79,10 @@ fn friendly(e: ureq::Error) -> String {
 /// endpoint, so the base is just the normalised form of it; the token itself
 /// comes from `token_store` (OS keyring on desktop), not from settings —
 /// see `token_store.rs`.
-fn stored_base_and_token(db: &Db) -> Result<(String, String), String> {
-    let url = {
-        let conn = db.0.lock().map_err(err)?;
-        db::read_setting(&conn, URL_SETTING)
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| DEFAULT_URL.to_string())
-    };
-    let token = crate::token_store::get(db).ok_or("Not signed in.")?;
+fn stored_base_and_token(app: &tauri::AppHandle) -> Result<(String, String), String> {
+    let db = app.state::<Db>();
+    let url = db::with_db(&db, |conn| Ok(sync_url(conn)))?;
+    let token = crate::token_store::get(&db).ok_or("Not signed in.")?;
     Ok((normalize_base(&url), token))
 }
 
@@ -155,22 +148,14 @@ pub async fn sync_connect_token(
     if token.is_empty() {
         return Err("Paste a token first.".into());
     }
-    tauri::async_runtime::spawn_blocking(move || adopt_session(&app, &base, &token, ""))
-        .await
-        .map_err(err)?
+    blocking(move || adopt_session(&app, &base, &token, "")).await
 }
 
-/// Clears the credentials and the shared cache; local data stays. Best-effort
-/// revokes this device's token server-side first (`DELETE /tokens/current`)
-/// so it stops showing up in Settings → Sessions on other devices and can't
-/// be replayed — but a failure there (offline, server down) must never block
-/// signing out locally; the token row is left for the server to expire on
-/// its own sliding 90-day window either way.
 #[tauri::command]
 pub async fn sync_sign_out(app: tauri::AppHandle) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(move || {
         let db = app.state::<Db>();
-        if let Ok((base, token)) = stored_base_and_token(&db) {
+        if let Ok((base, token)) = stored_base_and_token(&app) {
             let _ = ureq::request("DELETE", &format!("{base}/tokens/current"))
                 .set("Authorization", &format!("Bearer {token}"))
                 .timeout(Duration::from_secs(10))
@@ -179,21 +164,13 @@ pub async fn sync_sign_out(app: tauri::AppHandle) -> Result<(), String> {
         clear_session(&db)
     })
     .await
-    .map_err(err)?
 }
 
-/// Fetches `GET /account/export` (every row this account owns, as JSON) and
-/// writes it to a file in the app's data dir rather than handing a possibly
-/// large blob back through the IPC bridge; the name carries a Unix timestamp
-/// to avoid a date-formatting crate for a filename.
 #[tauri::command]
 pub async fn account_export(app: tauri::AppHandle) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let (base, token) = {
-            let db = app.state::<Db>();
-            stored_base_and_token(&db)?
-        };
-        let body = get_json(&format!("{base}/account/export"), &token)?;
+    blocking(move || {
+        let (base, token) = stored_base_and_token(&app)?;
+        let body = http_json("GET", &format!("{base}/account/export"), Some(&token), None)?;
         let text = serde_json::to_string_pretty(&body).map_err(|e| e.to_string())?;
         let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -206,7 +183,6 @@ pub async fn account_export(app: tauri::AppHandle) -> Result<String, String> {
         Ok(path.display().to_string())
     })
     .await
-    .map_err(err)?
 }
 
 #[cfg(test)]
@@ -278,15 +254,6 @@ fn portal_base(base: &str) -> String {
         .to_string()
 }
 
-fn get_json_unauth(url: &str) -> Result<Value, String> {
-    ureq::get(url)
-        .timeout(Duration::from_secs(30))
-        .call()
-        .map_err(friendly)?
-        .into_json()
-        .map_err(|e| format!("Bad response from server: {e}"))
-}
-
 /// Opens a pending sign-in. Returns the nonce to poll, the code to show the
 /// user, and the URL the frontend should open in the system browser.
 #[tauri::command]
@@ -295,7 +262,7 @@ pub async fn app_signin_start(
     url: String,
     screen: Option<String>,
 ) -> Result<Value, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(move || {
         let base = signin_base(&url)?;
         // Whitelisted rather than interpolated: this ends up in a URL handed to
         // the system browser, so it must not be caller-controlled text.
@@ -303,17 +270,17 @@ pub async fn app_signin_start(
             Some("register") => "register",
             _ => "login",
         };
-        let res = post_json(&format!("{base}/app-session"), None, &json!({}))?;
+        let res = http_json(
+            "POST",
+            &format!("{base}/app-session"),
+            None,
+            Some(&json!({})),
+        )?;
         let nonce = res["nonce"]
             .as_str()
             .ok_or("Bad response from server: no nonce")?;
         let code = res["code"].as_str().unwrap_or("");
-        // The nonce rides in the URL *fragment*: fragments are never sent in
-        // an HTTP request (not to this server on the next navigation, not to
-        // any server the browser talks to), so it never ends up in an access
-        // log. `web/src/App.tsx` reads `location.hash` first and falls back
-        // to the query string for one release (old links already handed out
-        // used `?app_session=`), then that fallback should be dropped.
+        // Fragment, not query, so the nonce never hits HTTP access logs.
         let portal = format!("{}/{}#app_session={}", portal_base(&base), screen, nonce);
         // Remembered the same way a ceremony is, so a poll can't be pointed at
         // a different host than the session was opened on.
@@ -321,14 +288,13 @@ pub async fn app_signin_start(
         Ok(json!({ "nonce": nonce, "code": code, "url": portal }))
     })
     .await
-    .map_err(err)?
 }
 
 /// One poll. Returns `pending`, `expired`, or `ready` — and on `ready` this
 /// device is already switched onto the account before the frontend hears back.
 #[tauri::command]
 pub async fn app_signin_poll(app: tauri::AppHandle, nonce: String) -> Result<Value, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(move || {
         let nonce = nonce.trim();
         if nonce.is_empty() || !nonce.chars().all(|c| c.is_ascii_hexdigit()) {
             return Err("Invalid sign-in session.".into());
@@ -340,7 +306,7 @@ pub async fn app_signin_poll(app: tauri::AppHandle, nonce: String) -> Result<Val
             .map_err(err)?
             .clone()
             .ok_or("No sign-in in progress — start again.")?;
-        let res = get_json_unauth(&format!("{base}/app-session/{nonce}"))?;
+        let res = http_json("GET", &format!("{base}/app-session/{nonce}"), None, None)?;
         match res["status"].as_str().unwrap_or("") {
             "ready" => {
                 let token = res["token"]
@@ -359,7 +325,6 @@ pub async fn app_signin_poll(app: tauri::AppHandle, nonce: String) -> Result<Val
         }
     })
     .await
-    .map_err(err)?
 }
 
 /// Abandons a sign-in so a later poll can't resume it. The server row is left
@@ -390,6 +355,20 @@ fn signin_base(url: &str) -> Result<String, String> {
     Ok(base)
 }
 
+fn finish_password_auth(
+    app: &tauri::AppHandle,
+    base: &str,
+    res: &Value,
+    fallback_name: &str,
+) -> Result<Value, String> {
+    let token = res["token"]
+        .as_str()
+        .ok_or("Bad response from server: no token")?;
+    let account = res["name"].as_str().unwrap_or(fallback_name);
+    adopt_session(app, base, token, account)?;
+    Ok(json!({ "status": "ready", "account": account }))
+}
+
 #[tauri::command]
 pub async fn account_register_password(
     app: tauri::AppHandle,
@@ -397,28 +376,20 @@ pub async fn account_register_password(
     name: String,
     password: String,
 ) -> Result<Value, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(move || {
         let base = signin_base(&url)?;
-        let res = post_json(
+        let trimmed = name.trim();
+        let res = http_json(
+            "POST",
             &format!("{base}/register/password"),
             None,
-            &json!({ "name": name.trim(), "password": password }),
+            Some(&json!({ "name": trimmed, "password": password })),
         )?;
-        let token = res["token"]
-            .as_str()
-            .ok_or("Bad response from server: no token")?;
-        let account = res["name"].as_str().unwrap_or(name.trim());
-        adopt_session(&app, &base, token, account)?;
-        Ok(json!({ "status": "ready", "account": account }))
+        finish_password_auth(&app, &base, &res, trimmed)
     })
     .await
-    .map_err(err)?
 }
 
-/// `status` is `ready` (this device is now on the account) or `totp_required`
-/// (the account has a confirmed authenticator and no code was sent — ask for
-/// one and call again). A wrong password or code is an `Err` with the
-/// server's message.
 #[tauri::command]
 pub async fn account_login_password(
     app: tauri::AppHandle,
@@ -426,14 +397,12 @@ pub async fn account_login_password(
     name: String,
     password: String,
     code: Option<String>,
-    // A one-time recovery code, used in place of `code` when the
-    // authenticator itself isn't available. See `sync-server/src/totp.rs`'s
-    // recovery-code contract.
     recovery_code: Option<String>,
 ) -> Result<Value, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(move || {
         let base = signin_base(&url)?;
-        let mut body = json!({ "name": name.trim(), "password": password });
+        let trimmed = name.trim();
+        let mut body = json!({ "name": trimmed, "password": password });
         if let Some(code) = code.map(|c| c.trim().to_string()).filter(|c| !c.is_empty()) {
             body["code"] = Value::String(code);
         }
@@ -453,26 +422,13 @@ pub async fn account_login_password(
             Err(ureq::Error::Status(428, _)) => return Ok(json!({ "status": "totp_required" })),
             Err(e) => return Err(friendly(e)),
         };
-        let token = res["token"]
-            .as_str()
-            .ok_or("Bad response from server: no token")?;
-        let account = res["name"].as_str().unwrap_or(name.trim());
-        adopt_session(&app, &base, token, account)?;
-        Ok(json!({ "status": "ready", "account": account }))
+        finish_password_auth(&app, &base, &res, trimmed)
     })
     .await
-    .map_err(err)?
 }
 
-/// One authenticated call against the signed-in server, for the credential
-/// management in Settings (`/passkeys`, `/password`, `/totp`…). The WebView
-/// can't `fetch` the server itself — its origin is `tauri://localhost`, the
-/// server has no CORS layer, and WebKit reports that as a bare "Load failed"
-/// — so every such request hops through here, the same way sync and shares do.
-///
-/// Returns `{ status, body }` for any HTTP answer, including errors, so the
-/// caller can treat a 404 as "server too old" the way the old fetch code did;
-/// only a transport failure is an `Err`.
+/// One authenticated call against the signed-in server, routed through Rust so
+/// the WebView avoids CORS. Returns `{ status, body }` for any HTTP response.
 #[tauri::command]
 pub async fn sync_api(
     app: tauri::AppHandle,
@@ -480,14 +436,11 @@ pub async fn sync_api(
     path: String,
     body: Option<Value>,
 ) -> Result<Value, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(move || {
         if !path.starts_with('/') || path.contains("..") {
             return Err(format!("Bad API path: {path}"));
         }
-        let (base, token) = {
-            let db = app.state::<Db>();
-            stored_base_and_token(&db)?
-        };
+        let (base, token) = stored_base_and_token(&app)?;
         let method = method.to_ascii_uppercase();
         let req = ureq::request(&method, &format!("{base}{path}"))
             .set("Authorization", &format!("Bearer {token}"))
@@ -510,28 +463,17 @@ pub async fn sync_api(
         Ok(json!({ "status": status, "body": body }))
     })
     .await
-    .map_err(err)?
 }
 
-// --- Cross-device sign-in ---
-//
-// Both directions reuse the browser handoff's `app_sessions` rows; the only
-// new fact is that `POST /app-session/claim` accepts *any* account token, so a
-// signed-in app can approve a sign-in as well as a signed-in browser can.
-
-/// A signed-in device approving another device's pending sign-in (the nonce
-/// came in over a QR code). Returns the code the other screen is showing.
 #[tauri::command]
 pub async fn app_session_claim(app: tauri::AppHandle, nonce: String) -> Result<Value, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let (base, token) = {
-            let db = app.state::<Db>();
-            stored_base_and_token(&db)?
-        };
-        let res = post_json(
+    blocking(move || {
+        let (base, token) = stored_base_and_token(&app)?;
+        let res = http_json(
+            "POST",
             &format!("{base}/app-session/claim"),
             Some(&token),
-            &json!({ "nonce": nonce.trim() }),
+            Some(&json!({ "nonce": nonce.trim() })),
         )?;
         Ok(json!({
             "code": res["code"].as_str().unwrap_or(""),
@@ -539,30 +481,27 @@ pub async fn app_session_claim(app: tauri::AppHandle, nonce: String) -> Result<V
         }))
     })
     .await
-    .map_err(err)?
 }
 
-/// The reverse: a signed-in device opens a session and claims it for itself
-/// right away, so that a signed-out device that learns the nonce (QR again)
-/// can poll it and adopt this account. Five-minute, single-use, like every
-/// app session.
 #[tauri::command]
 pub async fn app_session_offer(app: tauri::AppHandle) -> Result<Value, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let (base, token) = {
-            let db = app.state::<Db>();
-            stored_base_and_token(&db)?
-        };
-        let created = post_json(&format!("{base}/app-session"), None, &json!({}))?;
+    blocking(move || {
+        let (base, token) = stored_base_and_token(&app)?;
+        let created = http_json(
+            "POST",
+            &format!("{base}/app-session"),
+            None,
+            Some(&json!({})),
+        )?;
         let nonce = created["nonce"]
             .as_str()
             .ok_or("Bad response from server: no nonce")?;
-        let claimed = post_json(
+        let claimed = http_json(
+            "POST",
             &format!("{base}/app-session/claim"),
             Some(&token),
-            &json!({ "nonce": nonce }),
+            Some(&json!({ "nonce": nonce })),
         )?;
-        // Fragment, not query — see the matching comment in `app_signin_start`.
         let url = format!("{}/login#linked={}", portal_base(&base), nonce);
         Ok(json!({
             "nonce": nonce,
@@ -572,7 +511,6 @@ pub async fn app_session_offer(app: tauri::AppHandle) -> Result<Value, String> {
         }))
     })
     .await
-    .map_err(err)?
 }
 
 /// Points the poll loop at a session this device did *not* create — one it

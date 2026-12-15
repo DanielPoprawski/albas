@@ -33,6 +33,8 @@ dependencies = [
 name = "albas"
 version = "1.13.2"
 dependencies = [
+ "albas-mcp",
+ "dirs",
  "keyring",
  "rusqlite",
  "serde",
@@ -44,6 +46,14 @@ dependencies = [
  "tauri-plugin-opener",
  "ureq",
  "webkit2gtk",
+]
+
+[[package]]
+name = "albas-mcp"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.2.17",
+ "serde_json",
 ]
 
 [[package]]

@@ -3,7 +3,7 @@ import { useApp } from '../../context/AppContext';
 import { addDays, fmt } from '../../dates';
 import { type ReminderChoice, reminderLabel } from '../../reminders';
 import { doneDate, GENERAL, isDone, isDoneOn, isRepeating, targetOf } from '../../seedLogic';
-import type { SearchItem } from '../search/types';
+import type { Seed } from '../../types';
 
 const NOTICE_MS = 2400;
 
@@ -20,7 +20,7 @@ export function plural(n: number, word: string): string {
  * `selectedItems` are live `SearchItem`s (resolved against current data by
  * the caller), never a snapshot.
  */
-export function useBulkActions(selectedItems: SearchItem[]) {
+export function useBulkActions(selectedSeeds: Seed[]) {
   const { updateSeed, deleteSeed, setDone, listById, tagById } = useApp();
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -32,11 +32,11 @@ export function useBulkActions(selectedItems: SearchItem[]) {
 
   const applyList = useCallback(
     (listId: string) => {
-      for (const item of selectedItems) updateSeed(item.seed.id, { list: listId });
+      for (const seed of selectedSeeds) updateSeed(seed.id, { list: listId });
       const name = listById(listId)?.name ?? GENERAL;
-      setNotice(`Moved ${plural(selectedItems.length, 'item')} to ${name}`);
+      setNotice(`Moved ${plural(selectedSeeds.length, 'item')} to ${name}`);
     },
-    [selectedItems, updateSeed, listById],
+    [selectedSeeds, updateSeed, listById],
   );
 
   /**
@@ -45,23 +45,23 @@ export function useBulkActions(selectedItems: SearchItem[]) {
    */
   const applyTag = useCallback(
     (tagId: string) => {
-      const remove = selectedItems.every((i) => i.seed.tags.includes(tagId));
-      for (const { seed } of selectedItems) {
+      const remove = selectedSeeds.every((s) => s.tags.includes(tagId));
+      for (const seed of selectedSeeds) {
         if (remove) updateSeed(seed.id, { tags: seed.tags.filter((t) => t !== tagId) });
         else if (!seed.tags.includes(tagId)) updateSeed(seed.id, { tags: [...seed.tags, tagId] });
       }
       const name = tagById(tagId)?.name ?? 'tag';
-      const n = plural(selectedItems.length, 'item');
+      const n = plural(selectedSeeds.length, 'item');
       setNotice(remove ? `Removed ${name} from ${n}` : `Added ${name} to ${n}`);
     },
-    [selectedItems, updateSeed, tagById],
+    [selectedSeeds, updateSeed, tagById],
   );
 
   /** ±n days. Dated seeds move whole (series bounds and exceptions too); undated ones stay. */
   const applyShift = useCallback(
     (n: number) => {
       let moved = 0;
-      for (const { seed } of selectedItems) {
+      for (const seed of selectedSeeds) {
         if (!seed.date) continue;
         const r = seed.repeat;
         updateSeed(seed.id, {
@@ -80,24 +80,24 @@ export function useBulkActions(selectedItems: SearchItem[]) {
       }
       setNotice(`Shifted ${plural(moved, 'item')} ${n > 0 ? 'later' : 'earlier'} by ${plural(Math.abs(n), 'day')}`);
     },
-    [selectedItems, updateSeed],
+    [selectedSeeds, updateSeed],
   );
 
   const applyReminder = useCallback(
     (choice: ReminderChoice) => {
-      for (const item of selectedItems) updateSeed(item.seed.id, { reminders: choice === 'none' ? [] : [choice] });
+      for (const seed of selectedSeeds) updateSeed(seed.id, { reminders: choice === 'none' ? [] : [choice] });
       const label = choice === 'none' ? 'No reminder' : `Reminder "${reminderLabel(choice)}"`;
-      setNotice(`${label} on ${plural(selectedItems.length, 'item')}`);
+      setNotice(`${label} on ${plural(selectedSeeds.length, 'item')}`);
     },
-    [selectedItems, updateSeed],
+    [selectedSeeds, updateSeed],
   );
 
   const setImportant = useCallback(
     (important: boolean) => {
-      for (const item of selectedItems) updateSeed(item.seed.id, { important });
-      setNotice(`${important ? 'Starred' : 'Unstarred'} ${plural(selectedItems.length, 'item')}`);
+      for (const seed of selectedSeeds) updateSeed(seed.id, { important });
+      setNotice(`${important ? 'Starred' : 'Unstarred'} ${plural(selectedSeeds.length, 'item')}`);
     },
-    [selectedItems, updateSeed],
+    [selectedSeeds, updateSeed],
   );
 
   /**
@@ -108,20 +108,20 @@ export function useBulkActions(selectedItems: SearchItem[]) {
   const complete = useCallback(() => {
     const today = fmt(new Date());
     let n = 0;
-    for (const { seed } of selectedItems) {
+    for (const seed of selectedSeeds) {
       if (!seed.track) continue;
       if (isRepeating(seed) ? isDoneOn(seed, today) : isDone(seed)) continue;
       setDone(seed.id, today, targetOf(seed));
       n++;
     }
     setNotice(`Completed ${plural(n, 'to-do')}`);
-  }, [selectedItems, setDone]);
+  }, [selectedSeeds, setDone]);
 
   /** Clear the completion that makes each selected seed count as done (a to-do's logged day, a habit's today). */
   const uncomplete = useCallback(() => {
     const today = fmt(new Date());
     let n = 0;
-    for (const { seed } of selectedItems) {
+    for (const seed of selectedSeeds) {
       if (!seed.track) continue;
       const date = isRepeating(seed) ? (isDoneOn(seed, today) ? today : null) : doneDate(seed);
       if (!date) continue;
@@ -129,12 +129,12 @@ export function useBulkActions(selectedItems: SearchItem[]) {
       n++;
     }
     setNotice(`Reopened ${plural(n, 'to-do')}`);
-  }, [selectedItems, setDone]);
+  }, [selectedSeeds, setDone]);
 
   const applyDelete = useCallback(() => {
-    for (const item of selectedItems) deleteSeed(item.seed.id);
-    setNotice(`Deleted ${plural(selectedItems.length, 'item')}`);
-  }, [selectedItems, deleteSeed]);
+    for (const seed of selectedSeeds) deleteSeed(seed.id);
+    setNotice(`Deleted ${plural(selectedSeeds.length, 'item')}`);
+  }, [selectedSeeds, deleteSeed]);
 
   return {
     notice,

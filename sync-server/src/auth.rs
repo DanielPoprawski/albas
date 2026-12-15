@@ -75,12 +75,17 @@ pub(crate) fn bearer(headers: &HeaderMap) -> Option<&str> {
 /// touch is more than an hour old gets both `expires_at` and `last_used_at`
 /// pushed forward — so an idle-but-abandoned token eventually expires, while
 /// a device syncing regularly never has to re-authenticate.
-pub(crate) fn account_for_token(conn: &Connection, token: &str) -> Option<i64> {
+///
+/// An `mcp`-scoped token (an AI assistant's, `oauth.rs`) counts only when
+/// `allow_mcp`: `/mcp` passes true, `Authed` false, so an assistant can edit
+/// seeds but never sync, read sessions or delete the account.
+pub(crate) fn account_for_token(conn: &Connection, token: &str, allow_mcp: bool) -> Option<i64> {
     let hash = token_hash(token);
     let (token_id, account_id, expires_at, last_used_at): (i64, i64, i64, i64) = conn
         .query_row(
-            "SELECT id, account_id, expires_at, last_used_at FROM tokens WHERE token_hash = ?1",
-            [&hash],
+            "SELECT id, account_id, expires_at, last_used_at FROM tokens
+             WHERE token_hash = ?1 AND (scope = '' OR ?2)",
+            params![hash, allow_mcp],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )
         .optional()
@@ -104,7 +109,7 @@ pub(crate) fn account_for_token(conn: &Connection, token: &str) -> Option<i64> {
 /// their own `HeaderMap` use; handlers go through `Authed`.
 #[cfg(test)]
 pub(crate) fn account_for(conn: &Connection, headers: &HeaderMap) -> Option<i64> {
-    bearer(headers).and_then(|token| account_for_token(conn, token))
+    bearer(headers).and_then(|token| account_for_token(conn, token, false))
 }
 
 /// The signed-in account behind a request's bearer token. As an extractor it
@@ -112,6 +117,7 @@ pub(crate) fn account_for(conn: &Connection, headers: &HeaderMap) -> Option<i64>
 /// `Authed` cannot forget the check. `token_hash` identifies the session the
 /// request came in on, for the routes that treat "this device" specially.
 #[derive(Debug)]
+#[cfg_attr(test, derive(Clone))]
 pub(crate) struct Authed {
     pub(crate) account_id: i64,
     pub(crate) token_hash: String,
@@ -128,10 +134,12 @@ impl FromRequestParts<Arc<AppState>> for Authed {
         let token = bearer(&parts.headers).ok_or_else(unauthorized)?.to_string();
         state
             .db(move |conn| {
-                Ok(account_for_token(conn, &token).map(|account_id| Authed {
-                    account_id,
-                    token_hash: token_hash(&token),
-                }))
+                Ok(
+                    account_for_token(conn, &token, false).map(|account_id| Authed {
+                        account_id,
+                        token_hash: token_hash(&token),
+                    }),
+                )
             })
             .await?
             .ok_or_else(unauthorized)

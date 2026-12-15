@@ -5,7 +5,7 @@ import { useApp } from '../../context/AppContext';
 import { bySort, moveSorted, nextSort } from '../../seedLogic';
 import { TAG_ICONS } from '../../tagIcons';
 import type { ColorKey } from '../../types';
-import { ColorPicker, inputClass } from '../forms/shared';
+import { ColorPicker } from '../forms/shared';
 import { IconPicker } from '../sidebar/RowMenu';
 import { Button } from '../ui/button';
 import { Icon } from '../ui/icon';
@@ -95,13 +95,13 @@ export function TagsCard() {
                 onClick={() => setEditingId(editingId === t.id ? null : t.id)}
               />
               <input
-                className={`${inputClass} flex-[1_1_10rem] min-w-32`}
+                className="field-input flex-[1_1_10rem] min-w-32"
                 value={t.name}
                 aria-label="Tag name"
                 onChange={(e) => updateTag(t.id, { name: e.target.value })}
               />
               <input
-                className={`${inputClass} flex-[2_1_12rem] min-w-32`}
+                className="field-input flex-[2_1_12rem] min-w-32"
                 value={t.keywords}
                 placeholder="Keywords, comma-separated"
                 aria-label="Tag keywords"
@@ -131,7 +131,7 @@ export function TagsCard() {
           <div className="flex items-center gap-sm flex-wrap">
             <TagMark color={newColor} icon={newIcon} open={newOpen} onClick={() => setNewOpen((v) => !v)} />
             <input
-              className={`${inputClass} flex-[1_1_10rem] min-w-32`}
+              className="field-input flex-[1_1_10rem] min-w-32"
               placeholder="New tag name"
               value={newName}
               onChange={(e) => setNewName(e.target.value)}

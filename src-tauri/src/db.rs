@@ -2,6 +2,7 @@ use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub struct Db(pub Mutex<Connection>);
@@ -210,8 +211,15 @@ pub fn set_setting(db: tauri::State<Db>, key: String, value: String) -> Result<(
             "{key} is managed by the app and cannot be set directly."
         ));
     }
-    let conn = db.0.lock().map_err(err)?;
-    write_setting(&conn, &key, &value).map_err(err)
+    with_db(&db, |conn| write_setting(conn, &key, &value))
+}
+
+pub(crate) fn with_db<T>(
+    db: &Db,
+    f: impl FnOnce(&mut Connection) -> rusqlite::Result<T>,
+) -> Result<T, String> {
+    let mut conn = db.0.lock().map_err(err)?;
+    f(&mut conn).map_err(err)
 }
 
 pub(crate) fn now_ms() -> i64 {
@@ -307,23 +315,17 @@ fn track_col(v: &serde_json::Value) -> String {
     }
 }
 
-#[tauri::command]
-pub fn load_state(db: tauri::State<Db>) -> Result<AppData, String> {
-    let conn = db.0.lock().map_err(err)?;
-
+pub(crate) fn load_state_inner(conn: &Connection) -> rusqlite::Result<AppData> {
     let mut done: HashMap<String, HashMap<String, f64>> = HashMap::new();
-    conn.prepare("SELECT seed_id, date, value FROM done WHERE deleted = 0 AND value > 0")
-        .map_err(err)?
+    conn.prepare("SELECT seed_id, date, value FROM done WHERE deleted = 0 AND value > 0")?
         .query_map([], |r| {
             Ok((
                 r.get::<_, String>(0)?,
                 r.get::<_, String>(1)?,
                 r.get::<_, f64>(2)?,
             ))
-        })
-        .map_err(err)?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(err)?
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?
         .into_iter()
         .for_each(|(seed_id, date, value)| {
             done.entry(seed_id).or_default().insert(date, value);
@@ -334,8 +336,7 @@ pub fn load_state(db: tauri::State<Db>) -> Result<AppData, String> {
             "SELECT id, title, notes, color, list, tags, important, sort, routine, created_at,
                     date, time, end_date, end_time, repeat, track, reminders
              FROM seeds WHERE deleted = 0",
-        )
-        .map_err(err)?
+        )?
         .query_map([], |r| {
             let color: String = r.get(3)?;
             let track: String = r.get(15)?;
@@ -363,10 +364,8 @@ pub fn load_state(db: tauri::State<Db>) -> Result<AppData, String> {
                 reminders: parse_json(r.get(16)?),
                 done: HashMap::new(),
             })
-        })
-        .map_err(err)?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(err)?
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?
         .into_iter()
         .map(|mut s| {
             s.done = done.remove(&s.id).unwrap_or_default();
@@ -375,22 +374,18 @@ pub fn load_state(db: tauri::State<Db>) -> Result<AppData, String> {
         .collect();
 
     let lists = conn
-        .prepare("SELECT id, name, sort FROM lists WHERE deleted = 0")
-        .map_err(err)?
+        .prepare("SELECT id, name, sort FROM lists WHERE deleted = 0")?
         .query_map([], |r| {
             Ok(List {
                 id: r.get(0)?,
                 name: r.get(1)?,
                 sort: r.get(2)?,
             })
-        })
-        .map_err(err)?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(err)?;
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
 
     let tags = conn
-        .prepare("SELECT id, name, color, icon, sort, keywords FROM tags WHERE deleted = 0")
-        .map_err(err)?
+        .prepare("SELECT id, name, color, icon, sort, keywords FROM tags WHERE deleted = 0")?
         .query_map([], |r| {
             Ok(Tag {
                 id: r.get(0)?,
@@ -400,20 +395,15 @@ pub fn load_state(db: tauri::State<Db>) -> Result<AppData, String> {
                 sort: r.get(4)?,
                 keywords: r.get(5)?,
             })
-        })
-        .map_err(err)?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(err)?;
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
 
     let settings = conn
-        .prepare("SELECT key, value FROM meta WHERE key LIKE 'setting:%' AND key != ?1")
-        .map_err(err)?
+        .prepare("SELECT key, value FROM meta WHERE key LIKE 'setting:%' AND key != ?1")?
         .query_map([format!("{SETTING_PREFIX}{TOKEN_SECRET_SETTING}")], |r| {
             Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-        })
-        .map_err(err)?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(err)?
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?
         .into_iter()
         .map(|(k, v)| (k[SETTING_PREFIX.len()..].to_string(), v))
         .collect();
@@ -423,6 +413,31 @@ pub fn load_state(db: tauri::State<Db>) -> Result<AppData, String> {
         lists,
         tags,
         settings,
+    })
+}
+
+/// `PRAGMA data_version` as of the last `load_state`. SQLite bumps it only
+/// for commits made by *other* connections — i.e. `albas mcp` (`mcp.rs`).
+static LOADED_VERSION: AtomicI64 = AtomicI64::new(0);
+
+fn data_version(conn: &Connection) -> rusqlite::Result<i64> {
+    conn.pragma_query_value(None, "data_version", |r| r.get(0))
+}
+
+#[tauri::command]
+pub fn load_state(db: tauri::State<Db>) -> Result<AppData, String> {
+    with_db(&db, |conn| {
+        LOADED_VERSION.store(data_version(conn)?, Ordering::Relaxed);
+        load_state_inner(conn)
+    })
+}
+
+/// Whether another process wrote the database since the last `load_state`,
+/// so the frontend should reload (checked when the window regains focus).
+#[tauri::command]
+pub fn external_changes(db: tauri::State<Db>) -> Result<bool, String> {
+    with_db(&db, |conn| {
+        Ok(data_version(conn)? != LOADED_VERSION.load(Ordering::Relaxed))
     })
 }
 
@@ -521,12 +536,12 @@ pub fn delete_all(db: tauri::State<Db>, kind: String) -> Result<(), String> {
 
 #[tauri::command]
 pub fn save_seed(db: tauri::State<Db>, seed: Seed) -> Result<(), String> {
-    upsert_seed(&*db.0.lock().map_err(err)?, &seed).map_err(err)
+    with_db(&db, |c| upsert_seed(c, &seed))
 }
 
 #[tauri::command]
 pub fn delete_seed(db: tauri::State<Db>, id: String) -> Result<(), String> {
-    tombstone(&*db.0.lock().map_err(err)?, "seeds", &id).map_err(err)
+    with_db(&db, |c| tombstone(c, "seeds", &id))
 }
 
 #[tauri::command]
@@ -536,41 +551,41 @@ pub fn set_done(
     date: String,
     value: f64,
 ) -> Result<(), String> {
-    upsert_done(&*db.0.lock().map_err(err)?, &seed_id, &date, value).map_err(err)
+    with_db(&db, |c| upsert_done(c, &seed_id, &date, value))
 }
 
 #[tauri::command]
 pub fn save_list(db: tauri::State<Db>, list: List) -> Result<(), String> {
-    let conn = db.0.lock().map_err(err)?;
-    conn.execute(
-        "INSERT INTO lists (id, name, sort, updated_at, deleted) VALUES (?1, ?2, ?3, ?4, 0)
-         ON CONFLICT(id) DO UPDATE SET name=?2, sort=?3, updated_at=?4, deleted=0",
-        params![list.id, list.name, list.sort, now_ms()],
-    )
-    .map_err(err)?;
-    Ok(())
+    with_db(&db, |c| {
+        c.execute(
+            "INSERT INTO lists (id, name, sort, updated_at, deleted) VALUES (?1, ?2, ?3, ?4, 0)
+             ON CONFLICT(id) DO UPDATE SET name=?2, sort=?3, updated_at=?4, deleted=0",
+            params![list.id, list.name, list.sort, now_ms()],
+        )?;
+        Ok(())
+    })
 }
 
 #[tauri::command]
 pub fn delete_list(db: tauri::State<Db>, id: String) -> Result<(), String> {
-    tombstone(&*db.0.lock().map_err(err)?, "lists", &id).map_err(err)
+    with_db(&db, |c| tombstone(c, "lists", &id))
 }
 
 #[tauri::command]
 pub fn save_tag(db: tauri::State<Db>, tag: Tag) -> Result<(), String> {
-    let conn = db.0.lock().map_err(err)?;
-    conn.execute(
-        "INSERT INTO tags (id, name, color, icon, sort, keywords, updated_at, deleted) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0)
-         ON CONFLICT(id) DO UPDATE SET name=?2, color=?3, icon=?4, sort=?5, keywords=?6, updated_at=?7, deleted=0",
-        params![tag.id, tag.name, tag.color, tag.icon, tag.sort, tag.keywords, now_ms()],
-    )
-    .map_err(err)?;
-    Ok(())
+    with_db(&db, |c| {
+        c.execute(
+            "INSERT INTO tags (id, name, color, icon, sort, keywords, updated_at, deleted) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0)
+             ON CONFLICT(id) DO UPDATE SET name=?2, color=?3, icon=?4, sort=?5, keywords=?6, updated_at=?7, deleted=0",
+            params![tag.id, tag.name, tag.color, tag.icon, tag.sort, tag.keywords, now_ms()],
+        )?;
+        Ok(())
+    })
 }
 
 #[tauri::command]
 pub fn delete_tag(db: tauri::State<Db>, id: String) -> Result<(), String> {
-    tombstone(&*db.0.lock().map_err(err)?, "tags", &id).map_err(err)
+    with_db(&db, |c| tombstone(c, "tags", &id))
 }
 
 /// One raw row another account shared with this one. The payload is the
@@ -587,12 +602,10 @@ pub struct SharedRow {
 
 #[tauri::command]
 pub fn load_shared(db: tauri::State<Db>) -> Result<Vec<SharedRow>, String> {
-    let conn = db.0.lock().map_err(err)?;
-    let mut stmt = conn
-        .prepare("SELECT owner, tbl, pk, payload FROM shared_rows WHERE deleted = 0")
-        .map_err(err)?;
-    let rows = stmt
-        .query_map([], |r| {
+    with_db(&db, |conn| {
+        let mut stmt =
+            conn.prepare("SELECT owner, tbl, pk, payload FROM shared_rows WHERE deleted = 0")?;
+        stmt.query_map([], |r| {
             Ok(SharedRow {
                 owner: r.get(0)?,
                 tbl: r.get(1)?,
@@ -600,11 +613,9 @@ pub fn load_shared(db: tauri::State<Db>) -> Result<Vec<SharedRow>, String> {
                 payload: serde_json::from_str(&r.get::<_, String>(3)?)
                     .unwrap_or(serde_json::Value::Null),
             })
-        })
-        .map_err(err)?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(err)?;
-    Ok(rows)
+        })?
+        .collect()
+    })
 }
 
 #[cfg(test)]

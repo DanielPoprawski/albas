@@ -26,6 +26,14 @@
 //! edits wins. `seq` is assigned here, strictly increasing, and is what clients
 //! resume from, so a wrong device clock can never make a client skip a row.
 //!
+//! The one exception to "knows nothing about todos": `/mcp` (`mcp.rs`), where
+//! AI assistants read and edit seeds. The seed rules live in the `albas-mcp`
+//! crate (`mcp/`, shared with the desktop app's offline `albas mcp`); this
+//! server only hands it the account's rows, which works because payloads are
+//! plaintext JSON — end-to-end encryption would end it. Assistants sign in
+//! through a small OAuth server (`oauth.rs`) and get `mcp`-scoped tokens that
+//! no other route accepts.
+//!
 //! Administration is a CLI, not HTTP: `albas-sync admin …` (`admin.rs`) opens
 //! the same SQLite file and calls the `*_db` functions in `admin_db.rs`
 //! directly, so there is no admin bearer token and no `/admin/*` route surface
@@ -56,6 +64,8 @@ mod config;
 mod error;
 mod google;
 mod lockout;
+mod mcp;
+mod oauth;
 mod passkey;
 mod password;
 mod schema;
@@ -69,6 +79,7 @@ use axum::{
     Router,
 };
 use rusqlite::Connection;
+use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -76,6 +87,7 @@ use tower_governor::{
     errors::GovernorError, governor::GovernorConfigBuilder, key_extractor::KeyExtractor,
     GovernorLayer,
 };
+use tower_http::cors::{Any, CorsLayer};
 
 use crate::config::{Config, Signups};
 use crate::error::{internal, Rejection};
@@ -90,6 +102,9 @@ pub(crate) struct AppState {
     pub(crate) pending: passkey::Pending,
     pub(crate) google: Option<google::GoogleConfig>,
     pub(crate) google_pending: google::Pending,
+    /// `Config::origin`: the public URL OAuth metadata and `/mcp`'s 401 name.
+    pub(crate) origin: Option<String>,
+    pub(crate) oauth_codes: oauth::Codes,
 }
 
 impl AppState {
@@ -127,6 +142,8 @@ impl AppState {
             pending: Default::default(),
             google: None,
             google_pending: Default::default(),
+            origin: Some("https://albas.test".into()),
+            oauth_codes: Default::default(),
         }
     }
 }
@@ -136,6 +153,36 @@ pub(crate) fn now_ms() -> i64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
         .unwrap_or(0)
+}
+
+/// SQLite's UNIQUE violation — mapped to `409 Conflict` / `AdminError::Conflict`.
+pub(crate) fn is_unique_violation(e: &rusqlite::Error) -> bool {
+    matches!(e, rusqlite::Error::SqliteFailure(f, _) if f.code == rusqlite::ErrorCode::ConstraintViolation)
+}
+
+/// Single-use in-memory map with a per-entry expiry swept on every access.
+pub(crate) struct TtlMap<V>(Mutex<HashMap<String, (V, i64)>>);
+
+impl<V> Default for TtlMap<V> {
+    fn default() -> Self {
+        Self(Mutex::new(HashMap::new()))
+    }
+}
+
+impl<V> TtlMap<V> {
+    pub(crate) fn put(&self, id: String, value: V, ttl_ms: i64) {
+        let mut m = self.0.lock().unwrap();
+        let now = now_ms();
+        m.retain(|_, (_, exp)| *exp > now);
+        m.insert(id, (value, now + ttl_ms));
+    }
+
+    pub(crate) fn take(&self, id: &str) -> Option<V> {
+        let mut m = self.0.lock().unwrap();
+        let now = now_ms();
+        m.retain(|_, (_, exp)| *exp > now);
+        m.remove(id).map(|(v, _)| v)
+    }
 }
 
 fn main() -> std::process::ExitCode {
@@ -208,6 +255,8 @@ async fn serve() -> Result<(), String> {
         pending: passkey::Pending::default(),
         google: cfg.google,
         google_pending: google::Pending::default(),
+        origin: cfg.origin.clone(),
+        oauth_codes: oauth::Codes::default(),
     });
 
     let listener = tokio::net::TcpListener::bind(&cfg.addr)
@@ -284,16 +333,52 @@ fn app(state: Arc<AppState>) -> Router {
         .route("/auth/google/start", get(google::start))
         .route("/auth/google/callback", get(google::callback))
         .route("/auth/google/session/:ticket", get(google::session))
-        .layer(GovernorLayer { config: auth_limit });
+        .layer(GovernorLayer {
+            config: auth_limit.clone(),
+        });
     let polled = Router::new()
         .route("/app-session", post(app_session::create))
         .route("/app-session/claim", post(app_session::claim))
         .route("/app-session/:nonce", get(app_session::poll))
         .layer(GovernorLayer { config: poll_limit });
 
+    // What an MCP client calls. Browser-based ones (the MCP Inspector, web
+    // IDEs) call cross-origin, so these, and only these, answer CORS: none
+    // of them reads a cookie, so `*` hands nothing to another site.
+    // Registration and the token swap are unauthenticated, so rate-limited
+    // with the auth bucket.
+    let oauth_open = Router::new()
+        .route("/oauth/register", post(oauth::register))
+        .route("/oauth/token", post(oauth::token))
+        .layer(GovernorLayer { config: auth_limit });
+    let resource_metadata = format!("/.well-known/oauth-protected-resource{}/mcp", oauth::API);
+    let assistant = Router::new()
+        .route("/mcp", post(mcp::post).get(mcp::get))
+        .route(
+            "/.well-known/oauth-protected-resource",
+            get(oauth::resource_metadata),
+        )
+        .route(&resource_metadata, get(oauth::resource_metadata))
+        .route(
+            "/.well-known/oauth-authorization-server",
+            get(oauth::server_metadata),
+        )
+        .merge(oauth_open)
+        .layer(
+            CorsLayer::new()
+                .allow_origin(Any)
+                .allow_methods(Any)
+                .allow_headers(Any)
+                .expose_headers([axum::http::header::WWW_AUTHENTICATE]),
+        );
+
     Router::new()
         .merge(rate_limited)
         .merge(polled)
+        .merge(assistant)
+        // The consent page's two calls, same-origin like the rest of `web/`.
+        .route("/oauth/client", get(oauth::client))
+        .route("/oauth/authorize", post(oauth::authorize))
         .route("/health", get(|| async { "ok" }))
         .route("/sync", post(sync::sync))
         .route("/shares", get(shares::shares_get))

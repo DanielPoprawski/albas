@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import './index.css';
+import { Authorize } from './components/auth/Authorize';
 import { LoginScreen } from './components/auth/LoginScreen';
 import { RegisterForm } from './components/auth/RegisterForm';
 import { SignedIn } from './components/auth/SignedIn';
@@ -23,6 +24,9 @@ function screenOfPath(pathname: string): Screen {
       return 'register';
     case '/offline':
       return 'offline';
+    // An AI assistant's OAuth request: sign in first, then `Authorize`.
+    case '/authorize':
+      return 'login';
     default:
       return 'splash';
   }
@@ -58,6 +62,11 @@ export function App() {
   // Set when `SignedIn` found the stored session dead on the server, so the
   // login screen can say why it's being shown instead of the signed-in page.
   const [expired, setExpired] = useState(false);
+  // An AI assistant's OAuth request (`/authorize?client_id=…`), kept from the
+  // first URL so it survives signing in or registering on the way to consent.
+  const [oauth] = useState<URLSearchParams | null>(() =>
+    window.location.pathname === '/authorize' ? new URLSearchParams(window.location.search) : null,
+  );
   // Present only right after `sync-server`'s Google callback redirects back
   // here (see `lib/api.ts`'s `claimGoogleTicket`) — a one-time pickup of the
   // session it minted, never the bearer token itself sitting in the URL.
@@ -112,6 +121,20 @@ export function App() {
     window.history.pushState(null, '', `${PATH_OF[next]}${window.location.search}${window.location.hash}`);
     setScreen(next);
   };
+
+  if (session && oauth) {
+    return (
+      <Authorize
+        session={session}
+        params={oauth}
+        onSessionExpired={() => {
+          setSession(null);
+          setExpired(true);
+          navigate('login');
+        }}
+      />
+    );
+  }
 
   if (session) {
     return (

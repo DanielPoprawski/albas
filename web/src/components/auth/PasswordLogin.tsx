@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { LockedOutError, loginWithPassword, type Session, saveSession, TotpRequiredError } from '../../lib/api';
+import { loginWithPassword, type Session, saveSession, TotpRequiredError } from '../../lib/api';
 
 export function PasswordLogin({ onSignedIn }: { onSignedIn: (session: Session) => void }) {
   const [name, setName] = useState('');
@@ -29,8 +29,6 @@ export function PasswordLogin({ onSignedIn }: { onSignedIn: (session: Session) =
       if (e instanceof TotpRequiredError) {
         setNeedsCode(true);
         setError(needsCode ? "That code didn't match. Try again." : null);
-      } else if (e instanceof LockedOutError) {
-        setError(e.message);
       } else {
         setError(e instanceof Error ? e.message : 'Sign-in failed.');
       }

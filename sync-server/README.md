@@ -398,6 +398,10 @@ running the crate's tests; the script does not.
 docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
 ```
 
+The build context is the repo root, not `sync-server/`: the server depends on the `albas-mcp` crate in
+`../mcp`. `Dockerfile.dockerignore` allowlists the two crates so the multi-GB `node_modules/` and
+`target/` dirs never reach the daemon.
+
 Without Docker at all: `cargo build --release`, then run
 `target/release/albas-sync` with the environment variables below (a systemd unit
 works well).
@@ -492,6 +496,29 @@ wholesale. For a single user across a couple of devices this is nearly always
 what you want; if it ever isn't, the merge rule lives in one `ON CONFLICT …
 WHERE` clause in `src/sync.rs`.
 
+## AI assistants (MCP)
+
+`POST /mcp` is an MCP server (Streamable HTTP, stateless, JSON replies) over the calling account's own
+rows; the tools are the `albas-mcp` crate (`../mcp`), and edits go through the same last-write-wins
+`push_changes` as `/sync`, stamped never behind the stored row. It is the one place this server parses
+payloads, which works only because they are plaintext.
+
+Clients sign in with OAuth 2.1 (`oauth.rs`):
+
+| Route | Purpose |
+|---|---|
+| `GET /.well-known/oauth-protected-resource[/api/mcp]` | RFC 9728 metadata; `/mcp`'s 401 points here |
+| `GET /.well-known/oauth-authorization-server` | RFC 8414 metadata (issuer = `ALBAS_SYNC_ORIGIN`) |
+| `POST /oauth/register` | RFC 7591 registration; redirect URIs must be https or http loopback |
+| `GET /oauth/client` | the consent page's lookup: client name, if the redirect URI is registered |
+| `POST /oauth/authorize` | bearer (the web session): Allow → single-use 10-minute code bound to the PKCE S256 challenge |
+| `POST /oauth/token` | form-encoded code + verifier → a token with `scope = 'mcp'`, labelled `MCP: <client>` |
+
+The consent page is `web/`'s `/authorize`. An `mcp` token is refused by every route but `/mcp`; there are no
+refresh tokens, since the 90-day sliding expiry applies. Only `/mcp`, the metadata and the register/token
+routes answer CORS (any origin; no cookies are involved). Codes live in memory, so a restart mid-consent
+just means approving again. OAuth needs `ALBAS_SYNC_ORIGIN`; without it the metadata routes 404.
+
 ## What is not synced
 
 Settings. They are device-local preferences (`theme`, layout widths, the
@@ -513,7 +540,7 @@ the `Authed` extractor that guards every authenticated route), `error.rs` (the
 one `(StatusCode, String)` shape every handler returns; 500s log the cause and
 send a generic line), `admin_db.rs` (the `*_db` helpers the CLI shares). The
 rest is one module per route group: `sync.rs` (`POST /sync` and its wire
-types, the merge rule), `shares.rs`, `tokens.rs`, `account.rs` (name rules,
+types, the merge rule), `mcp.rs` and `oauth.rs` (AI assistants), `shares.rs`, `tokens.rs`, `account.rs` (name rules,
 delete/export), `passkey.rs`, `password.rs`, `totp.rs`, `google.rs`,
 `app_session.rs` (the browser → app handoff), `lockout.rs`, `admin.rs` (the
 CLI), `tests.rs`.

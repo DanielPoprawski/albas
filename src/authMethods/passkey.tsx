@@ -12,7 +12,7 @@
  * informational — it lists what's attached, it doesn't drive attaching one.
  */
 import { inTauri } from '../persistence';
-import { apiError, apiRequest, portalUrl } from '../syncServer';
+import { apiJson, portalUrl } from '../syncServer';
 import type { AuthMethod, AuthMethodContext, AuthMethodRow } from './registry';
 
 /** What `GET /passkeys` returns. The server stores no device name, so `label`
@@ -36,9 +36,7 @@ function added(ms: number): string | undefined {
 
 async function load(ctx: AuthMethodContext): Promise<AuthMethodRow[]> {
   if (!ctx.token) return [];
-  const res = await apiRequest('GET', '/passkeys', undefined, ctx);
-  if (res.status < 200 || res.status >= 300) throw new Error(apiError(res, "Couldn't list passkeys"));
-  const list = res.body as PasskeyInfo[];
+  const list = await apiJson<PasskeyInfo[]>('GET', '/passkeys', "Couldn't list passkeys", { fallback: ctx });
   return list.map((p) => ({
     key: p.credId,
     name: p.label,

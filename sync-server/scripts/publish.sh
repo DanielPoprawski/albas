@@ -25,8 +25,8 @@ if [[ -z "$VERSION" ]]; then
     echo "error: could not read version from Cargo.toml" >&2
     exit 1
 fi
-if [[ -n "$(git status --porcelain -- .)" ]]; then
-    echo "warning: sync-server/ has uncommitted changes; sha-$SHA tag will not match the image contents" >&2
+if [[ -n "$(git status --porcelain -- . ../mcp)" ]]; then
+    echo "warning: sync-server/ or mcp/ has uncommitted changes; sha-$SHA tag will not match the image contents" >&2
 fi
 
 echo "Building $IMAGE ($VERSION, sha-$SHA, linux/amd64)"
@@ -34,7 +34,8 @@ docker build --platform linux/amd64 \
     -t "$IMAGE:latest" \
     -t "$IMAGE:$VERSION" \
     -t "$IMAGE:sha-$SHA" \
-    .
+    -f Dockerfile \
+    ..
 
 for tag in latest "$VERSION" "sha-$SHA"; do
     docker push "$IMAGE:$tag" || {

@@ -525,20 +525,6 @@
   --color-icon-idle: var(--t-icon-idle);
   --color-page-shade: var(--t-page-shade);
 
-  /* ── Radius ───────────────────────────────────────────────────────────
-     Every key in Tailwind's radius namespace is zeroed, so `rounded-lg` in a
-     not-yet-migrated component compiles to a square corner instead of being
-     a visual regression waiting to be found. The `*` reset further down is
-     the belt to this pair of braces. */
-  --radius-xs: 0;
-  --radius-sm: 0;
-  --radius-md: 0;
-  --radius-lg: 0;
-  --radius-xl: 0;
-  --radius-2xl: 0;
-  --radius-3xl: 0;
-  --radius-4xl: 0;
-
   /* ── Shadows ──────────────────────────────────────────────────────────*/
   --shadow-card: var(--t-shadow-card);
   --shadow-modal: var(--t-shadow-modal);
@@ -572,12 +558,8 @@
      Tailwind's size keywords, so `max-w-lg` here means 2.5rem, not a
      breakpoint-sized column — width utilities take an explicit `[…]`. */
   --spacing-xs: 0.25rem;
-  --spacing-base: 0.5rem;
   --spacing-sm: 0.75rem;
   --spacing-md: 1.5rem;
-  --spacing-gutter: 1.5rem;
-  --spacing-lg: 2.5rem;
-  --spacing-xl: 4rem;
 
   /* Calendar geometry, in rem so Settings › Text size scales the grids too:
      one hour of the day/week grid, its time-label gutter, and a month/week
@@ -882,11 +864,6 @@ html.qr-scanning #root {
     color: var(--t-ink-secondary);
     text-decoration: none;
     transition: all 0.2s;
-  }
-
-  .sidebar-item svg {
-    flex-shrink: 0;
-    color: inherit;
   }
 
   .sidebar-item:hover {

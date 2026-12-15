@@ -771,13 +771,6 @@ pub(crate) mod tests {
         assert_eq!(err.1, CODE_REQUIRED);
     }
 
-    fn again(auth: &Authed) -> Authed {
-        Authed {
-            account_id: auth.account_id,
-            token_hash: auth.token_hash.clone(),
-        }
-    }
-
     /// End-to-end through the real handlers: enroll (with password
     /// re-verification), confirm with a code generated from the returned
     /// secret (receiving recovery codes), check `/totp`, sign in with one of
@@ -803,14 +796,14 @@ pub(crate) mod tests {
         let enroll = |password: &str| {
             enroll_start(
                 State(state.clone()),
-                again(&auth),
+                auth.clone(),
                 Json(EnrollReq {
                     password: password.into(),
                 }),
             )
         };
 
-        let status = totp_status(State(state.clone()), again(&auth))
+        let status = totp_status(State(state.clone()), auth.clone())
             .await
             .unwrap()
             .0;
@@ -825,7 +818,7 @@ pub(crate) mod tests {
         assert!(uri.starts_with("otpauth://totp/"));
         assert!(uri.contains(&secret_b32));
 
-        let status = totp_status(State(state.clone()), again(&auth))
+        let status = totp_status(State(state.clone()), auth.clone())
             .await
             .unwrap()
             .0;
@@ -835,7 +828,7 @@ pub(crate) mod tests {
         let confirm = |code: String| {
             enroll_confirm(
                 State(state.clone()),
-                again(&auth),
+                auth.clone(),
                 Json(ConfirmReq { code }),
             )
         };
@@ -875,10 +868,10 @@ pub(crate) mod tests {
         let err = enroll("CorrectHorseBattery1").await.unwrap_err();
         assert_eq!(err.0, StatusCode::CONFLICT);
 
-        let _ = disable_totp(State(state.clone()), again(&auth))
+        let _ = disable_totp(State(state.clone()), auth.clone())
             .await
             .unwrap();
-        let status = totp_status(State(state.clone()), again(&auth))
+        let status = totp_status(State(state.clone()), auth.clone())
             .await
             .unwrap()
             .0;

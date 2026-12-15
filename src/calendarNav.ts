@@ -1,11 +1,9 @@
 import type { Dispatch, SetStateAction } from 'react';
-import { addDays, fmt, parse } from './dates';
-import type { CalendarMode } from './types';
+import { fmt, parse } from './dates';
 
 /**
  * The two pieces of `UiContext` state the calendar navigates with. Passed in
- * rather than read here so these helpers stay plain functions any surface —
- * the header, the mobile nav, the search palette, a keyboard shortcut — can
+ * rather than read here so these helpers stay plain functions any surface can
  * call without being a React component.
  */
 export interface CalendarNavApi {
@@ -53,23 +51,4 @@ export function stepMonth(api: CalendarNavApi, dir: 1 | -1): void {
 
 export function stepYear(api: CalendarNavApi, dir: 1 | -1): void {
   api.setCurrentMonth((m) => new Date(m.getFullYear() + dir, m.getMonth(), 1));
-}
-
-/** Move the selected day by `n` days (negative = back), keeping the month in step. */
-export function stepDays(api: CalendarNavApi, anchor: string, n: number): void {
-  const next = addDays(anchor, n);
-  api.setSelectedDate(next);
-  syncMonth(api, next);
-}
-
-/**
- * Prev/next for the mode being viewed: a month in month view, seven days or
- * one day otherwise. The phone's week steps by its strip instead (`CalendarNav`).
- */
-export function stepPeriod(api: CalendarNavApi, mode: CalendarMode, anchor: string, dir: 1 | -1): void {
-  if (mode === 'month') {
-    stepMonth(api, dir);
-    return;
-  }
-  stepDays(api, anchor, dir * (mode === 'week' ? 7 : 1));
 }

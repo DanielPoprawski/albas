@@ -28,6 +28,7 @@ use axum::{
     Json,
 };
 use rusqlite::{params, Connection, OptionalExtension};
+use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::Arc;
 
@@ -100,19 +101,20 @@ pub(crate) async fn create(State(state): State<Arc<AppState>>) -> Result<Json<Va
         .await
 }
 
+#[derive(Deserialize)]
+pub(crate) struct ClaimReq {
+    nonce: String,
+}
+
 /// Binds a pending session to the account the browser is signed in as. The
 /// bearer token here is the *browser's*; the token minted is the app's, so
 /// revoking one later never disturbs the other.
 pub(crate) async fn claim(
     State(state): State<Arc<AppState>>,
     auth: Authed,
-    Json(body): Json<Value>,
+    Json(req): Json<ClaimReq>,
 ) -> Result<Json<Value>, Rejection> {
-    let nonce = body
-        .get("nonce")
-        .and_then(|v| v.as_str())
-        .ok_or((StatusCode::BAD_REQUEST, "A nonce is required.".into()))?
-        .to_string();
+    let nonce = req.nonce;
 
     state
         .db(move |conn| {
@@ -245,13 +247,6 @@ mod tests {
         (Arc::new(AppState::for_test(c)), auth)
     }
 
-    fn browser(auth: &Authed) -> Authed {
-        Authed {
-            account_id: auth.account_id,
-            token_hash: auth.token_hash.clone(),
-        }
-    }
-
     async fn open_session(state: &Arc<AppState>) -> (String, String) {
         let v = create(State(state.clone())).await.unwrap().0;
         (
@@ -276,8 +271,10 @@ mod tests {
 
         let claimed = claim(
             State(state.clone()),
-            browser(&auth),
-            axum::Json(json!({ "nonce": nonce })),
+            auth.clone(),
+            axum::Json(ClaimReq {
+                nonce: nonce.clone(),
+            }),
         )
         .await
         .unwrap()
@@ -303,8 +300,10 @@ mod tests {
         let (nonce, _) = open_session(&state).await;
         let _ = claim(
             State(state.clone()),
-            browser(&auth),
-            axum::Json(json!({ "nonce": nonce })),
+            auth.clone(),
+            axum::Json(ClaimReq {
+                nonce: nonce.clone(),
+            }),
         )
         .await
         .unwrap();
@@ -325,16 +324,18 @@ mod tests {
         let (nonce, _) = open_session(&state).await;
         let _ = claim(
             State(state.clone()),
-            browser(&auth),
-            axum::Json(json!({ "nonce": nonce })),
+            auth.clone(),
+            axum::Json(ClaimReq {
+                nonce: nonce.clone(),
+            }),
         )
         .await
         .unwrap();
 
         let again = claim(
             State(state.clone()),
-            browser(&auth),
-            axum::Json(json!({ "nonce": nonce })),
+            auth.clone(),
+            axum::Json(ClaimReq { nonce }),
         )
         .await;
         assert_eq!(again.unwrap_err().0, StatusCode::CONFLICT);
@@ -362,8 +363,8 @@ mod tests {
 
         let claimed = claim(
             State(state.clone()),
-            browser(&auth),
-            axum::Json(json!({ "nonce": nonce })),
+            auth.clone(),
+            axum::Json(ClaimReq { nonce }),
         )
         .await;
         assert_eq!(claimed.unwrap_err().0, StatusCode::NOT_FOUND);

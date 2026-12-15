@@ -39,7 +39,7 @@ export function HomeView() {
       {/* Top bar: [calendar view] [date / tab name] [search, settings]. Both
           sides are two buttons wide so the title stays centred. */}
       <div className="flex items-center justify-between p-2 text-center font-heading text-sm font-bold text-ink">
-        <div className="flex flex-1 justify-start">{tab === 'calendar' && <CalendarNav compact />}</div>
+        <div className="flex flex-1 justify-start">{tab === 'calendar' && <CalendarNav />}</div>
         <div className="shrink-0">{title}</div>
         <div className="flex flex-1 justify-end gap-2">
           <SearchPalette

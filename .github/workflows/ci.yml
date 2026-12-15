@@ -76,8 +76,17 @@ jobs:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: sync-server
+          workspaces: |
+            sync-server
+            mcp
       - run: cargo fmt --check
       - run: cargo check --message-format=short
       - run: cargo clippy --all-targets --message-format=short -- -D warnings
       - run: cargo test -- -q
+      # `albas-mcp`, the AI-assistant tools both the server and the app embed.
+      - name: mcp crate
+        working-directory: mcp
+        run: |
+          cargo fmt --check
+          cargo clippy --all-targets --message-format=short -- -D warnings
+          cargo test -- -q

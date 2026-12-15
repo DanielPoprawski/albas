@@ -98,6 +98,11 @@ export function syncStatus(): Promise<SyncStatusInfo> {
   return invoke('sync_status');
 }
 
+/** Whether `albas mcp` (another process) wrote the database since the last load. */
+export function externalChanges(): Promise<boolean> {
+  return invoke('external_changes');
+}
+
 /** Tauri only: re-reads the shared cache (`shared_rows`). */
 export function loadShared(): Promise<RawSharedRow[]> {
   return invoke('load_shared');

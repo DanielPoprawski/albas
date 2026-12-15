@@ -3,7 +3,7 @@ import { useApp } from '../../context/AppContext';
 import { parseIcs } from '../../ics';
 import * as ipc from '../../ipc';
 import { inTauri } from '../../persistence';
-import { apiError, apiRequest } from '../../syncServer';
+import { apiJson } from '../../syncServer';
 import type { ShareGrant } from '../../types';
 import { Switch } from '../ui/switch';
 import { AsyncMessage, Card, ROW_INSET, useAsyncState } from './shared';
@@ -104,9 +104,7 @@ export function SharingCard() {
   const available = inTauri() && signedIn;
 
   async function load() {
-    const res = await apiRequest('GET', '/shares');
-    if (res.status !== 200) throw new Error(apiError(res, 'Could not load shares.'));
-    setShares(res.body as { outgoing: ShareGrant[]; incoming: ShareGrant[] });
+    setShares(await apiJson('GET', '/shares', 'Could not load shares.'));
   }
 
   useEffect(() => {
@@ -119,9 +117,12 @@ export function SharingCard() {
       // A grant is all-or-nothing: PUT shares everything, DELETE revokes it. The
       // server answers 200 either way and reports an unknown name in the body,
       // so account names can't be enumerated from the status alone.
-      const res = await apiRequest(granted ? 'PUT' : 'DELETE', `/shares/${encodeURIComponent(name)}`);
-      if (res.status !== 200) throw new Error(apiError(res, 'Could not update sharing.'));
-      if ((res.body as { ok?: boolean }).ok === false) throw new Error(`No account named '${name}' on this server.`);
+      const body = await apiJson<{ ok?: boolean }>(
+        granted ? 'PUT' : 'DELETE',
+        `/shares/${encodeURIComponent(name)}`,
+        'Could not update sharing.',
+      );
+      if (body.ok === false) throw new Error(`No account named '${name}' on this server.`);
       await load();
     });
   }
@@ -157,7 +158,7 @@ export function SharingCard() {
           <div key={g.name} className={ROW_INSET}>
             <span className="setting-label flex-1 min-w-0 truncate">{g.name}</span>
             <label className="setting-desc flex items-center gap-2 mt-0">
-              <Switch checked onCheckedChange={() => setShare(g.name, false)} />
+              <Switch checked disabled={busy} onCheckedChange={() => setShare(g.name, false)} />
               Shared
             </label>
           </div>

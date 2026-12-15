@@ -150,9 +150,41 @@ albas-sync: opaque row store               sync-server/
 - `sync-server/src/` — `main.rs` (router, `*_db` helpers), `schema.rs`, `sync.rs`, `shares.rs`,
   `tokens.rs`, `account.rs`, `passkey.rs`, `password.rs`, `totp.rs`, `google.rs`, `app_session.rs`,
   `lockout.rs`, `admin.rs`, `tests.rs`.
-- `web/src/` — `App.tsx` (screen router), `components/auth/`, `lib/api.ts`, `lib/webauthn.ts`.
+- `web/src/` — `App.tsx` (screen router), `components/auth/` (incl. `Authorize.tsx`, the assistant consent
+  page), `lib/api.ts`, `lib/webauthn.ts`.
+- `mcp/` — the MCP tools AI assistants use (`list_items`, `create_item`, `update_item`, `complete_item`,
+  `delete_item`), shared by the server's `/mcp` (`mcp.rs`, `oauth.rs`) and the desktop's `albas mcp`
+  (`src-tauri/src/mcp.rs`).
 
 `CLAUDE.md` is the short list of rules that are load-bearing and easy to break by accident.
+
+## Connect an AI assistant
+
+Albas speaks [MCP](https://modelcontextprotocol.io), so Claude, Gemini or any other MCP client can list,
+add, change, tick off and delete your events, to-dos and habits, with reminders.
+
+- **Remote, with a sync account** (Claude on web, phone or desktop; anything that takes a URL): add a custom
+  connector with the URL `https://albas.danni-dev.com/api/mcp`. The client sends you to the sign-in site,
+  you approve it, and it shows up as `MCP: <client>` under Settings › Sessions, where it can be revoked.
+  Its token works on `/mcp` only. Changes reach a device on its next sync, which happens whenever Albas
+  is opened or regains focus.
+- **Local, no account** (desktop only, Linux release builds): the app binary is also a stdio MCP server
+  over this machine's database. With the app installed by `bun run app:desktop`:
+
+  ```bash
+  claude mcp add albas -- ~/.local/bin/albas mcp           # Claude Code
+  ```
+
+  ```json
+  { "mcpServers": { "albas": { "command": "/home/you/.local/bin/albas", "args": ["mcp"] } } }
+  ```
+
+  (the second is Claude Desktop's `claude_desktop_config.json` and Gemini CLI's
+  `~/.gemini/settings.json`). A running app picks the changes up when its window regains focus, and its
+  next sync carries them to your other devices.
+
+A reminder added this way only fires on a device that has synced it: Android sets its alarms when the
+app runs, so open Albas once after asking a phone assistant for a reminder.
 
 ## How it's hosted
 

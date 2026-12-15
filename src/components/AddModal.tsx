@@ -4,7 +4,6 @@ import { COLOR_CLASSES, DEFAULT_COLOR } from '../colors';
 import { useApp } from '../context/AppContext';
 import { REMINDER_QUICK, reminderLabel } from '../reminders';
 import { bySort, keywordMatches, movedEnd, nextSort } from '../seedLogic';
-import { TAG_ICONS } from '../tagIcons';
 import type { ColorKey } from '../types';
 import { useIsCoarsePointer } from '../useMedia';
 import { FIELD_ROW, type FieldKey, PLACEHOLDER, type Props } from './addModal/catalog';
@@ -15,6 +14,7 @@ import { RepeatField } from './forms/RepeatField';
 import { ColorPicker, ColorPopover } from './forms/shared';
 import { Marked } from './Highlighted';
 import { ROUTINE_OPTIONS } from './habits/habitModel';
+import { IconPicker } from './sidebar/RowMenu';
 import { Button, IconButton } from './ui/button';
 import { Checkbox } from './ui/checkbox';
 import { Dialog, DialogContent, DialogTitle } from './ui/dialog';
@@ -376,7 +376,7 @@ function TagsRow({ d }: { d: DraftApi }) {
   const [adding, setAdding] = useState(false);
   const [name, setName] = useState('');
   const [color, setColor] = useState<ColorKey>('blue');
-  const [icon, setIcon] = useState(TAG_ICONS[0]);
+  const [icon, setIcon] = useState('work');
   const create = () => {
     const trimmed = name.trim();
     if (!trimmed) return;
@@ -427,20 +427,7 @@ function TagsRow({ d }: { d: DraftApi }) {
               className="field-input"
             />
             <ColorPicker value={color} onChange={(k) => setColor(k ?? DEFAULT_COLOR)} />
-            <div className="flex flex-wrap gap-1">
-              {TAG_ICONS.map((name) => (
-                <button
-                  key={name}
-                  type="button"
-                  title={name}
-                  aria-pressed={icon === name}
-                  onClick={() => setIcon(name)}
-                  className={cn('icon-btn', icon === name && `border-accent ${COLOR_CLASSES[color].text}`)}
-                >
-                  <Icon name={name} size="base" />
-                </button>
-              ))}
-            </div>
+            <IconPicker value={icon} onChange={setIcon} />
             <Button size="sm" onClick={create} disabled={!name.trim()} className="self-start">
               Add
             </Button>

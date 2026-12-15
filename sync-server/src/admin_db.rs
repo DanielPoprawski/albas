@@ -8,8 +8,8 @@ use serde::Serialize;
 
 use crate::account::{name_ok, NAME_RULE};
 use crate::auth::mint_token;
-use crate::now_ms;
 use crate::schema::OWNER;
+use crate::{is_unique_violation, now_ms, shares};
 
 /// What the `*_db` functions fail with. They are called from the CLI, which
 /// has no HTTP status to map to, so the distinctions the old routes drew —
@@ -37,12 +37,6 @@ impl std::fmt::Display for AdminError {
             AdminError::Db(e) => write!(f, "database error: {e}"),
         }
     }
-}
-
-/// SQLite's UNIQUE violation — the one constraint failure the `*_db`
-/// functions report as a `Conflict` rather than a `Db` error.
-fn is_unique_violation(e: &rusqlite::Error) -> bool {
-    matches!(e, rusqlite::Error::SqliteFailure(f, _) if f.code == rusqlite::ErrorCode::ConstraintViolation)
 }
 
 #[derive(Serialize)]
@@ -212,10 +206,10 @@ pub(crate) fn delete_account_db(conn: &Connection, name: &str) -> Result<(), Adm
 /// no cascades, so the order matters: children first, and grantees bumped
 /// *before* the shares that identify them are deleted.
 pub(crate) fn delete_account_rows(conn: &Connection, id: i64) -> rusqlite::Result<()> {
+    // Whoever was *receiving* shares from this account must rebuild before the
+    // shares rows identifying them are deleted.
+    shares::bump_grantees(conn, id)?;
     let steps = [
-        // Whoever was *receiving* shares from this account must rebuild.
-        "UPDATE accounts SET grant_rev = grant_rev + 1
-         WHERE id IN (SELECT grantee_id FROM shares WHERE owner_id = ?1)",
         "DELETE FROM shares WHERE owner_id = ?1 OR grantee_id = ?1",
         "DELETE FROM rows WHERE account_id = ?1",
         "DELETE FROM tokens WHERE account_id = ?1",
@@ -269,11 +263,7 @@ pub(crate) fn rename_account_db(
     // Grantees cache this account's shared rows under ids embedding the old
     // name, so a rename must force their snapshots to rebuild like a
     // revocation would.
-    conn.execute(
-        "UPDATE accounts SET grant_rev = grant_rev + 1
-         WHERE id IN (SELECT grantee_id FROM shares WHERE owner_id = ?1)",
-        [id],
-    )?;
+    shares::bump_grantees(conn, id)?;
     Ok(())
 }
 
@@ -438,21 +428,6 @@ pub(crate) fn set_share_db(
     if owner == grantee {
         return Err(AdminError::Invalid("an account cannot share with itself"));
     }
-    if grant {
-        conn.execute(
-            "INSERT INTO shares (owner_id, grantee_id) VALUES (?1, ?2)
-             ON CONFLICT(owner_id, grantee_id) DO NOTHING",
-            params![owner, grantee],
-        )?;
-    } else {
-        conn.execute(
-            "DELETE FROM shares WHERE owner_id = ?1 AND grantee_id = ?2",
-            params![owner, grantee],
-        )?;
-    }
-    conn.execute(
-        "UPDATE accounts SET grant_rev = grant_rev + 1 WHERE id = ?1",
-        [grantee],
-    )?;
+    shares::set_share_ids(conn, owner, grantee, grant)?;
     Ok(())
 }

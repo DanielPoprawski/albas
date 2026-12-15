@@ -1,10 +1,8 @@
 import { useState } from 'react';
-import { errorMessage } from '@/lib/utils';
 import { useApp } from '../../context/AppContext';
 import * as ipc from '../../ipc';
-import { apiError, apiRequest } from '../../syncServer';
-import { FormMessage } from '../ui/field';
-import { Card } from './shared';
+import { apiJson } from '../../syncServer';
+import { AsyncMessage, Card, useAsyncState } from './shared';
 
 interface WipeSpec {
   /** Button label; also, lower-cased, the phrase the user has to type. */
@@ -119,32 +117,24 @@ function WipeRow({ spec }: { spec: WipeSpec }) {
 function DeleteAccount({ enabled, onDeleted }: { enabled: boolean; onDeleted: () => Promise<void> }) {
   const [expanded, setExpanded] = useState(false);
   const [password, setPassword] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { state, setState, run, busy } = useAsyncState();
 
   function cancel() {
     setExpanded(false);
     setPassword('');
-    setError(null);
+    setState({ kind: 'idle' });
   }
 
-  async function confirmDelete() {
-    setBusy(true);
-    setError(null);
-    try {
+  function confirmDelete() {
+    void run('Deleting…', async () => {
       // Re-verified with the password; the account and every token on it are
       // gone once this succeeds, so the local sign-out that follows only clears.
-      const res = await apiRequest('DELETE', '/account', { password });
-      if (res.status < 200 || res.status >= 300) throw new Error(apiError(res, 'Could not delete the account.'));
+      await apiJson('DELETE', '/account', 'Could not delete the account.', { body: { password } });
       await ipc.syncSignOut();
       setPassword('');
       setExpanded(false);
       await onDeleted();
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setBusy(false);
-    }
+    });
   }
 
   if (!expanded) {
@@ -191,7 +181,7 @@ function DeleteAccount({ enabled, onDeleted }: { enabled: boolean; onDeleted: ()
           Cancel
         </button>
       </div>
-      {error && <FormMessage>{error}</FormMessage>}
+      <AsyncMessage state={state} />
     </div>
   );
 }

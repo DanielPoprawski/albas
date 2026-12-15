@@ -118,4 +118,4 @@ function DialogDescription({ className, ...props }: React.ComponentProps<typeof 
   );
 }
 
-export { Dialog, DialogContent, DialogDescription, DialogOverlay, DialogPortal, DialogTitle };
+export { Dialog, DialogContent, DialogDescription, DialogTitle };

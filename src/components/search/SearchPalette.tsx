@@ -1,4 +1,4 @@
-import { type KeyboardEvent, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { type KeyboardEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { cn } from '@/lib/utils';
 import { COLOR_CLASSES } from '../../colors';
@@ -11,11 +11,6 @@ import { KBD, PaletteTrigger } from './PaletteTrigger';
 import { TagChips } from './TagChips';
 import type { SearchItem, SearchPage } from './types';
 import { useSearchState } from './useSearchState';
-
-/** Palette width in rem: results alone, and with the edit panel beside them. */
-const WIDTH_REM = 45;
-const WIDTH_WITH_PANEL_REM = 62.5;
-const EDGE_REM = 1;
 
 /**
  * The app-wide search: a bar in the page header that opens into an overlay
@@ -43,9 +38,7 @@ export function SearchPalette({
         primaryAction: (item: SearchItem) => (item.selectable ? base.setEditing(item.seed) : base.primaryAction(item)),
       }
     : base;
-  const trigger = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
-  const [anchor, setAnchor] = useState({ cx: 0, viewport: 0 });
   const [tagsOpen, setTagsOpen] = useState(false);
   // The filter's tags, in the order they were added; a since-deleted one drops out.
   const filterTags = s.tagFilter.flatMap((id) => s.tagOptions.find((t) => t.id === id) ?? []);
@@ -62,19 +55,6 @@ export function SearchPalette({
   // `/` and Ctrl+K are global shortcuts (shortcuts.ts); this registers where
   // they land while this palette is the one mounted for the active route.
   useEffect(() => setSearchOpener(openPalette), [openPalette]);
-
-  // Centre on the trigger, re-measured on resize; the trigger's centre is the
-  // palette's, clamped so it never leaves the viewport's margins.
-  useLayoutEffect(() => {
-    if (!s.open) return;
-    const measure = () => {
-      const r = trigger.current?.getBoundingClientRect();
-      setAnchor({ cx: r ? r.left + r.width / 2 : window.innerWidth / 2, viewport: window.innerWidth });
-    };
-    measure();
-    window.addEventListener('resize', measure);
-    return () => window.removeEventListener('resize', measure);
-  }, [s.open]);
 
   // Escape from anywhere inside the overlay (the panel's buttons included)
   // — but not while a dialog opened from it has the keyboard.
@@ -134,14 +114,6 @@ export function SearchPalette({
     }
   }
 
-  const remPx =
-    typeof document === 'undefined' ? 16 : Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
-  const wantRem = s.selectedItems.length > 0 ? WIDTH_WITH_PANEL_REM : WIDTH_REM;
-  const viewport = anchor.viewport || (typeof window === 'undefined' ? wantRem * remPx : window.innerWidth);
-  const cx = anchor.viewport ? anchor.cx : viewport / 2;
-  const width = Math.max(0, Math.min(wantRem * remPx, viewport - 2 * EDGE_REM * remPx));
-  const left = Math.max(EDGE_REM * remPx, Math.min(cx - width / 2, viewport - EDGE_REM * remPx - width));
-
   const regexChip =
     s.plan.mode === 'regex'
       ? s.plan.ok
@@ -152,7 +124,6 @@ export function SearchPalette({
   return (
     <>
       <PaletteTrigger
-        ref={trigger}
         query={[...filterTags.map((t) => `#${t.name}`), s.query].filter(Boolean).join(' ')}
         count={s.counts.all}
         onOpen={openPalette}
@@ -172,9 +143,10 @@ export function SearchPalette({
               role="dialog"
               aria-label="Search"
               data-search-palette=""
-              className="absolute top-[0.625rem] flex max-md:flex-col max-h-[calc(100%-1.25rem)] border border-line bg-surface shadow-modal transition-[left,width] duration-200 animate-[palette-in_180ms_cubic-bezier(0.2,0.8,0.2,1)_both] motion-reduce:animate-none"
-              // dynamic: centred on the trigger, measured at open/resize
-              style={{ left, width }}
+              className={cn(
+                'absolute top-[0.625rem] left-1/2 -translate-x-1/2 flex max-md:flex-col max-h-[calc(100%-1.25rem)] border border-line bg-surface shadow-modal transition-[width] duration-200 animate-[palette-in_180ms_cubic-bezier(0.2,0.8,0.2,1)_both] motion-reduce:animate-none',
+                s.selectedItems.length > 0 ? 'w-[min(62.5rem,calc(100%-2rem))]' : 'w-[min(45rem,calc(100%-2rem))]',
+              )}
             >
               <div className="flex min-w-0 flex-1 flex-col">
                 <div className="flex min-h-12 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-line px-3 py-2">

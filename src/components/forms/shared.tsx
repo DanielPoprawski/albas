@@ -5,9 +5,6 @@ import type { ColorKey } from '../../types';
 import { Checkbox } from '../ui/checkbox';
 import { AnchoredPopover } from '../ui/popover';
 
-/* The shared text-input skin: the `field-input` utility (App.css), which bakes in its own `:focus` border. */
-export const inputClass = 'field-input';
-
 /**
  * Colour picker: the twelve `ColorKey`s, plus an "Auto" cell when the caller
  * allows null (a seed inheriting its last tag's colour). Two rows of seven

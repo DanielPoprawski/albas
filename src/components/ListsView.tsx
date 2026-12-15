@@ -34,7 +34,6 @@ import { HabitRow } from './habits/HabitRow';
 import { buildHabitData, groupHabits, reorderHabits } from './habits/habitModel';
 import { QuickAddField } from './QuickAddField';
 import { SearchPalette } from './search/SearchPalette';
-import { toSearchItems } from './search/searchItems';
 import { TaskRow } from './todo/TaskRow';
 import { AccordionHeader } from './ui/accordion-header';
 import { SectionHeading } from './ui/section-heading';
@@ -56,7 +55,7 @@ interface RowContext {
  * or starred to-dos. `compact` is that narrow column: no page header.
  */
 export function ListsView({ scope = 'all', compact = false }: { scope?: 'all' | 'today'; compact?: boolean }) {
-  const { seeds, lists, firstDayOfWeek, listById, tagById, colorOf, isVisible, showCompleted } = useApp();
+  const { seeds, lists, firstDayOfWeek, isVisible, showCompleted } = useApp();
   const isMobile = useIsMobile();
   const today = fmt(new Date());
 
@@ -79,17 +78,7 @@ export function ListsView({ scope = 'all', compact = false }: { scope?: 'all' | 
   // Selection runs over the rows in the order they are drawn, so a Shift range reads top to bottom.
   const drawn = [...habits, ...general, ...sections.flatMap((s) => s.tasks), ...completed];
   const selection = useListSelection(drawn.map(seedKey), general.map(seedKey));
-  const selectedItems =
-    selection.selected.size === 0
-      ? []
-      : toSearchItems(
-          drawn.filter((s) => selection.selected.has(seedKey(s))),
-          listById,
-          tagById,
-          colorOf,
-          firstDayOfWeek,
-          today,
-        );
+  const selectedSeeds = drawn.filter((s) => selection.selected.has(seedKey(s)));
 
   const { expandedId, toggleExpanded, setEditing, editModal } = useInlineEdit();
   const row: RowContext = { today, selection, expandedId, toggleExpanded, onEdit: setEditing };
@@ -109,7 +98,7 @@ export function ListsView({ scope = 'all', compact = false }: { scope?: 'all' | 
       <div
         className={cn('flex flex-1 flex-col gap-6 overflow-y-auto p-4', compact ? 'scrollbar-hide' : 'max-md:pb-20')}
       >
-        {selectedItems.length > 0 && <SelectionBar items={selectedItems} selection={selection} className="mx-0 mb-0" />}
+        {selectedSeeds.length > 0 && <SelectionBar seeds={selectedSeeds} selection={selection} className="mx-0 mb-0" />}
         <HabitsBlock
           habits={habits}
           sortable={scope === 'all'}

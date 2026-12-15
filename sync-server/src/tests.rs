@@ -1339,3 +1339,237 @@ async fn router_rejects_unauthenticated_sync_and_oversized_bodies() {
         .unwrap();
     assert_eq!(health.status(), StatusCode::OK);
 }
+
+// ---------------------------------------------------------------------------
+// AI assistants: OAuth sign-in, the `mcp` token scope, and `/mcp` itself.
+// ---------------------------------------------------------------------------
+
+/// One request through the assembled router: `(status, headers, body)`.
+async fn send(
+    state: &Arc<AppState>,
+    method: &str,
+    uri: &str,
+    token: Option<&str>,
+    content_type: &str,
+    body: String,
+) -> (StatusCode, HeaderMap, String) {
+    use axum::body::Body;
+    use tower::ServiceExt;
+    let mut req = axum::http::Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("content-type", content_type)
+        .header("x-real-ip", "127.0.0.1");
+    if let Some(token) = token {
+        req = req.header("authorization", format!("Bearer {token}"));
+    }
+    let res = app(state.clone())
+        .oneshot(req.body(Body::from(body)).unwrap())
+        .await
+        .unwrap();
+    let (status, headers) = (res.status(), res.headers().clone());
+    let bytes = axum::body::to_bytes(res.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    (status, headers, String::from_utf8(bytes.to_vec()).unwrap())
+}
+
+/// Register → consent → token, then `/mcp` with that token: the code is
+/// PKCE-bound and single-use, the token works on `/mcp` and nowhere else,
+/// and a seed made through a tool reaches devices through `/sync`.
+#[tokio::test]
+async fn an_assistant_signs_in_with_oauth_and_edits_through_mcp() {
+    let c = mem(None);
+    let alice = make_account(&c, "alice");
+    let session = mint_token(&c, alice, "browser").unwrap();
+    let state = state_for(c);
+    let json = "application/json";
+    let form = "application/x-www-form-urlencoded";
+    let callback = "https://claude.ai/api/mcp/auth_callback";
+
+    // The 401 says where the flow starts, and that metadata is served.
+    let (status, headers, _) = send(&state, "POST", "/mcp", None, json, "{}".into()).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let www = headers["www-authenticate"].to_str().unwrap();
+    assert!(www.contains("https://albas.test/.well-known/oauth-protected-resource/api/mcp"));
+    let (status, _, meta) = send(
+        &state,
+        "GET",
+        "/.well-known/oauth-protected-resource/api/mcp",
+        None,
+        json,
+        String::new(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(meta.contains(r#""resource":"https://albas.test/api/mcp""#));
+
+    // Registration: https or loopback redirects only.
+    let reg = |uri: &str| format!(r#"{{"redirect_uris":["{uri}"],"client_name":"Claude"}}"#);
+    let (status, _, _) = send(
+        &state,
+        "POST",
+        "/oauth/register",
+        None,
+        json,
+        reg("http://evil.example/cb"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _, body) =
+        send(&state, "POST", "/oauth/register", None, json, reg(callback)).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let client: serde_json::Value = serde_json::from_str(&body).unwrap();
+    let client_id = client["client_id"].as_str().unwrap();
+
+    // The consent page's lookup refuses a redirect the client never registered.
+    let lookup = |redirect: &str| {
+        format!(
+            "/oauth/client?client_id={client_id}&redirect_uri={}",
+            urlencoding::encode(redirect)
+        )
+    };
+    let (status, _, body) = send(&state, "GET", &lookup(callback), None, json, String::new()).await;
+    assert_eq!(
+        (status, body.as_str()),
+        (StatusCode::OK, r#"{"name":"Claude"}"#)
+    );
+    let (status, _, _) = send(
+        &state,
+        "GET",
+        &lookup("https://evil.example/cb"),
+        None,
+        json,
+        String::new(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let verifier = "v".repeat(50);
+    let approve = |s: &Arc<AppState>| {
+        let body = format!(
+            r#"{{"clientId":"{client_id}","redirectUri":"{callback}","codeChallenge":"{}","codeChallengeMethod":"S256"}}"#,
+            crate::google::code_challenge(&verifier)
+        );
+        let s = s.clone();
+        let session = session.clone();
+        async move {
+            let (status, _, body) =
+                send(&s, "POST", "/oauth/authorize", Some(&session), json, body).await;
+            assert_eq!(status, StatusCode::OK);
+            serde_json::from_str::<serde_json::Value>(&body).unwrap()["code"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        }
+    };
+    let exchange = |code: &str, verifier: &str| {
+        format!(
+            "grant_type=authorization_code&code={code}&client_id={client_id}&redirect_uri={}&code_verifier={verifier}",
+            urlencoding::encode(callback)
+        )
+    };
+
+    // A wrong verifier fails and burns the code.
+    let code = approve(&state).await;
+    let (status, _, body) = send(
+        &state,
+        "POST",
+        "/oauth/token",
+        None,
+        form,
+        exchange(&code, &"w".repeat(50)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(body.contains("invalid_grant"));
+    let (status, _, _) = send(
+        &state,
+        "POST",
+        "/oauth/token",
+        None,
+        form,
+        exchange(&code, &verifier),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let code = approve(&state).await;
+    let (status, headers, body) = send(
+        &state,
+        "POST",
+        "/oauth/token",
+        None,
+        form,
+        exchange(&code, &verifier),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers["cache-control"], "no-store");
+    let token: serde_json::Value = serde_json::from_str(&body).unwrap();
+    let token = token["access_token"].as_str().unwrap().to_string();
+
+    // Scoped: `/mcp` only.
+    let (status, _, _) = send(
+        &state,
+        "POST",
+        "/sync",
+        Some(&token),
+        json,
+        r#"{"since":0,"changes":[]}"#.into(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, _, _) = send(&state, "GET", "/tokens", Some(&token), json, String::new()).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    let rpc = |method: &str, params: serde_json::Value| {
+        serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params })
+            .to_string()
+    };
+    let (status, _, body) = send(
+        &state,
+        "POST",
+        "/mcp",
+        Some(&token),
+        json,
+        rpc("initialize", serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains(r#""name":"albas""#));
+    let note = r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#;
+    let (status, _, _) = send(&state, "POST", "/mcp", Some(&token), json, note.into()).await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    let create = rpc(
+        "tools/call",
+        serde_json::json!({ "name": "create_item", "arguments": { "title": "Dentist", "kind": "event", "date": "2026-12-18", "time": "15:00", "reminders": [60] } }),
+    );
+    let (status, _, body) = send(&state, "POST", "/mcp", Some(&token), json, create).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains(r#""isError":false"#), "{body}");
+
+    // A device pulls it like any other row, and sees the assistant's session.
+    let pulled = state
+        .db(move |conn| Ok(apply_sync(conn, alice, &req(vec![])).unwrap()))
+        .await
+        .unwrap();
+    let seed = pulled.changes.iter().find(|c| c.tbl == "seeds").unwrap();
+    assert_eq!(
+        (
+            seed.payload["title"].as_str(),
+            seed.payload["reminders"].as_str()
+        ),
+        (Some("Dentist"), Some("[60]"))
+    );
+    let (_, _, sessions) = send(
+        &state,
+        "GET",
+        "/tokens",
+        Some(&session),
+        json,
+        String::new(),
+    )
+    .await;
+    assert!(sessions.contains("MCP: Claude"));
+}

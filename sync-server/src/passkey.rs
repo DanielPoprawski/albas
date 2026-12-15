@@ -20,8 +20,7 @@ use axum::{extract::State, http::StatusCode, response::IntoResponse, Json};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use webauthn_rs::prelude::*;
 
 use crate::account::{name_ok, NAME_RULE};
@@ -29,10 +28,9 @@ use crate::admin_db::AdminError;
 use crate::auth::{mint_token, random_token, to_hex, token_hash, Authed};
 use crate::config::Signups;
 use crate::error::{internal, unauthorized, Rejection};
-use crate::{now_ms, AppState};
+use crate::{is_unique_violation, now_ms, AppState, TtlMap};
 
-const REG_TTL_MS: i64 = 5 * 60 * 1000;
-const AUTH_TTL_MS: i64 = 5 * 60 * 1000;
+const CEREMONY_TTL_MS: i64 = 5 * 60 * 1000;
 const INVITE_TTL_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 
 /// What a registration ceremony will do once the credential comes back.
@@ -44,82 +42,11 @@ pub(crate) struct RegInfo {
     pub(crate) account_id: Option<i64>,
 }
 
-struct PendingReg {
-    info: RegInfo,
-    state: PasskeyRegistration,
-    expires_at: i64,
-}
-
-struct PendingAuth {
-    state: DiscoverableAuthentication,
-    expires_at: i64,
-}
-
 #[derive(Default)]
 pub(crate) struct Pending {
-    regs: Mutex<HashMap<String, PendingReg>>,
-    self_regs: Mutex<HashMap<String, PendingReg>>,
-    auths: Mutex<HashMap<String, PendingAuth>>,
-}
-
-impl Pending {
-    fn put_reg_in(
-        map: &Mutex<HashMap<String, PendingReg>>,
-        id: String,
-        info: RegInfo,
-        state: PasskeyRegistration,
-    ) {
-        let mut m = map.lock().unwrap();
-        let now = now_ms();
-        m.retain(|_, v| v.expires_at > now);
-        m.insert(
-            id,
-            PendingReg {
-                info,
-                state,
-                expires_at: now + REG_TTL_MS,
-            },
-        );
-    }
-    fn take_reg_from(
-        map: &Mutex<HashMap<String, PendingReg>>,
-        id: &str,
-    ) -> Option<(RegInfo, PasskeyRegistration)> {
-        let mut m = map.lock().unwrap();
-        let now = now_ms();
-        m.retain(|_, v| v.expires_at > now);
-        m.remove(id).map(|p| (p.info, p.state))
-    }
-    fn put_reg(&self, id: String, info: RegInfo, state: PasskeyRegistration) {
-        Self::put_reg_in(&self.regs, id, info, state);
-    }
-    fn take_reg(&self, id: &str) -> Option<(RegInfo, PasskeyRegistration)> {
-        Self::take_reg_from(&self.regs, id)
-    }
-    fn put_self_reg(&self, id: String, info: RegInfo, state: PasskeyRegistration) {
-        Self::put_reg_in(&self.self_regs, id, info, state);
-    }
-    fn take_self_reg(&self, id: &str) -> Option<(RegInfo, PasskeyRegistration)> {
-        Self::take_reg_from(&self.self_regs, id)
-    }
-    fn put_auth(&self, id: String, state: DiscoverableAuthentication) {
-        let mut m = self.auths.lock().unwrap();
-        let now = now_ms();
-        m.retain(|_, v| v.expires_at > now);
-        m.insert(
-            id,
-            PendingAuth {
-                state,
-                expires_at: now + AUTH_TTL_MS,
-            },
-        );
-    }
-    fn take_auth(&self, id: &str) -> Option<DiscoverableAuthentication> {
-        let mut m = self.auths.lock().unwrap();
-        let now = now_ms();
-        m.retain(|_, v| v.expires_at > now);
-        m.remove(id).map(|p| p.state)
-    }
+    regs: TtlMap<(RegInfo, PasskeyRegistration)>,
+    self_regs: TtlMap<(RegInfo, PasskeyRegistration)>,
+    auths: TtlMap<DiscoverableAuthentication>,
 }
 
 /// Builds the `Webauthn` verifier from `Config::origin` (the public URL the
@@ -250,18 +177,9 @@ fn state_requires_invite(signups: Signups) -> bool {
     signups == Signups::InviteOnly
 }
 
-/// The write half of registration, after the ceremony verified: burn the
-/// invite, create or reuse the account, store the passkey, mint a token. One
-/// transaction so a name race or replayed invite can't half-apply.
-pub(crate) fn complete_registration(
-    conn: &mut Connection,
-    info: &RegInfo,
-    cred_id_hex: &str,
-    passkey_json: &str,
-    label: &str,
-) -> Result<(String, String), Rejection> {
-    let tx = conn.transaction().map_err(internal)?;
-    if let Some(invite_id) = info.invite_id {
+/// Burns a single-use invite inside an open registration transaction.
+pub(crate) fn burn_invite(tx: &Connection, invite_id: Option<i64>) -> Result<(), Rejection> {
+    if let Some(invite_id) = invite_id {
         let burned = tx
             .execute(
                 "UPDATE invites SET used_at = ?1 WHERE id = ?2 AND used_at IS NULL",
@@ -275,6 +193,22 @@ pub(crate) fn complete_registration(
             ));
         }
     }
+    Ok(())
+}
+
+/// The write half of registration, after the ceremony verified: burn the
+/// invite, create or reuse the account, store the passkey, and (when `label` is
+/// `Some`) mint a token. One transaction so a name race or replayed invite
+/// can't half-apply.
+pub(crate) fn complete_registration(
+    conn: &mut Connection,
+    info: &RegInfo,
+    cred_id_hex: &str,
+    passkey_json: &str,
+    label: Option<&str>,
+) -> Result<(String, Option<String>), Rejection> {
+    let tx = conn.transaction().map_err(internal)?;
+    burn_invite(&tx, info.invite_id)?;
     let account_id = match info.account_id {
         Some(id) => id,
         None => {
@@ -283,9 +217,7 @@ pub(crate) fn complete_registration(
                 params![info.name, now_ms()],
             ) {
                 Ok(_) => tx.last_insert_rowid(),
-                Err(rusqlite::Error::SqliteFailure(e, _))
-                    if e.code == rusqlite::ErrorCode::ConstraintViolation =>
-                {
+                Err(e) if is_unique_violation(&e) => {
                     return Err((StatusCode::CONFLICT, "That account name is taken.".into()))
                 }
                 Err(e) => return Err(internal(e)),
@@ -298,7 +230,10 @@ pub(crate) fn complete_registration(
         params![account_id, cred_id_hex, passkey_json, now_ms()],
     )
     .map_err(internal)?;
-    let token = mint_token(&tx, account_id, label).map_err(internal)?;
+    let token = label
+        .map(|l| mint_token(&tx, account_id, l))
+        .transpose()
+        .map_err(internal)?;
     tx.commit().map_err(internal)?;
     Ok((info.name.clone(), token))
 }
@@ -324,7 +259,10 @@ pub(crate) async fn register_start(
         .start_passkey_registration(random_uuid(), &info.name, &info.name, None)
         .map_err(|e| internal(format!("could not start registration: {e:?}")))?;
     let reg_id = random_token();
-    state.pending.put_reg(reg_id.clone(), info, reg_state);
+    state
+        .pending
+        .regs
+        .put(reg_id.clone(), (info, reg_state), CEREMONY_TTL_MS);
     Ok(Json(json!({ "regId": reg_id, "options": options })))
 }
 
@@ -342,7 +280,7 @@ pub(crate) async fn register_finish(
     Json(req): Json<RegisterFinishReq>,
 ) -> Result<Json<Value>, Rejection> {
     let webauthn = webauthn_of(&state)?;
-    let (info, reg_state) = state.pending.take_reg(&req.reg_id).ok_or((
+    let (info, reg_state) = state.pending.regs.take(&req.reg_id).ok_or((
         StatusCode::GONE,
         "This registration attempt expired — start again.".into(),
     ))?;
@@ -359,9 +297,11 @@ pub(crate) async fn register_finish(
     let label = req.label.unwrap_or_else(|| "passkey".into());
 
     let (name, token) = state
-        .db(move |conn| complete_registration(conn, &info, &cred_id_hex, &passkey_json, &label))
+        .db(move |conn| {
+            complete_registration(conn, &info, &cred_id_hex, &passkey_json, Some(&label))
+        })
         .await?;
-    Ok(Json(json!({ "name": name, "token": token })))
+    Ok(Json(json!({ "name": name, "token": token.unwrap() })))
 }
 
 // ---------------------------------------------------------------------------
@@ -434,7 +374,10 @@ pub(crate) async fn add_passkey_start(
         .start_passkey_registration(random_uuid(), &info.name, &info.name, exclude)
         .map_err(|e| internal(format!("could not start registration: {e:?}")))?;
     let reg_id = random_token();
-    state.pending.put_self_reg(reg_id.clone(), info, reg_state);
+    state
+        .pending
+        .self_regs
+        .put(reg_id.clone(), (info, reg_state), CEREMONY_TTL_MS);
     Ok(Json(json!({ "regId": reg_id, "options": options })))
 }
 
@@ -461,7 +404,7 @@ pub(crate) async fn add_passkey_finish(
     Json(req): Json<AddPasskeyFinishReq>,
 ) -> Result<Json<Value>, Rejection> {
     let webauthn = webauthn_of(&state)?;
-    let (info, reg_state) = state.pending.take_self_reg(&req.reg_id).ok_or((
+    let (info, reg_state) = state.pending.self_regs.take(&req.reg_id).ok_or((
         StatusCode::GONE,
         "This registration attempt expired — start again.".into(),
     ))?;
@@ -480,17 +423,8 @@ pub(crate) async fn add_passkey_finish(
     }
 
     let cred_id = cred_id_hex.clone();
-    let name = state
-        .db(move |conn| {
-            let (name, token) =
-                complete_registration(conn, &info, &cred_id, &passkey_json, "passkey")?;
-            conn.execute(
-                "DELETE FROM tokens WHERE token_hash = ?1",
-                [token_hash(&token)],
-            )
-            .map_err(internal)?;
-            Ok(name)
-        })
+    let (name, _) = state
+        .db(move |conn| complete_registration(conn, &info, &cred_id, &passkey_json, None))
         .await?;
     Ok(Json(json!({ "name": name, "credId": cred_id_hex })))
 }
@@ -550,7 +484,10 @@ pub(crate) async fn login_start(
         .start_discoverable_authentication()
         .map_err(|e| internal(format!("could not start login: {e:?}")))?;
     let auth_id = random_token();
-    state.pending.put_auth(auth_id.clone(), auth_state);
+    state
+        .pending
+        .auths
+        .put(auth_id.clone(), auth_state, CEREMONY_TTL_MS);
     Ok(Json(json!({ "authId": auth_id, "options": options })))
 }
 
@@ -568,7 +505,7 @@ pub(crate) async fn login_finish(
     Json(req): Json<LoginFinishReq>,
 ) -> Result<Json<Value>, Rejection> {
     let webauthn = webauthn_of(&state)?;
-    let auth_state = state.pending.take_auth(&req.auth_id).ok_or((
+    let auth_state = state.pending.auths.take(&req.auth_id).ok_or((
         StatusCode::GONE,
         "This sign-in attempt expired — start again.".into(),
     ))?;
@@ -793,9 +730,9 @@ mod tests {
         };
 
         let (name, token) =
-            complete_registration(&mut c, &info, "cred-1", "{}", "passkey").unwrap();
+            complete_registration(&mut c, &info, "cred-1", "{}", Some("passkey")).unwrap();
         assert_eq!(name, "sarah");
-        assert!(!token.is_empty());
+        assert!(!token.unwrap().is_empty());
         let account: i64 = c
             .query_row("SELECT id FROM accounts WHERE name = 'sarah'", [], |r| {
                 r.get(0)
@@ -815,7 +752,8 @@ mod tests {
             invite_id: Some(invite_id),
             account_id: None,
         };
-        let err = complete_registration(&mut c, &info2, "cred-2", "{}", "passkey").unwrap_err();
+        let err =
+            complete_registration(&mut c, &info2, "cred-2", "{}", Some("passkey")).unwrap_err();
         assert_eq!(err.0, StatusCode::GONE);
         let n: i64 = c
             .query_row(
@@ -840,7 +778,7 @@ mod tests {
             invite_id: Some(invite_id),
             account_id: Some(owner),
         };
-        complete_registration(&mut c, &info, "cred-o", "{}", "security-key").unwrap();
+        complete_registration(&mut c, &info, "cred-o", "{}", Some("security-key")).unwrap();
         let stored: i64 = c
             .query_row(
                 "SELECT account_id FROM passkeys WHERE cred_id = 'cred-o'",
@@ -866,7 +804,8 @@ mod tests {
             invite_id: None,
             account_id: Some(owner),
         };
-        complete_registration(&mut c, &info, "cred-self", "{}", "passkey").unwrap();
+        let (_, token) = complete_registration(&mut c, &info, "cred-self", "{}", None).unwrap();
+        assert!(token.is_none(), "self-service attach must not mint a token");
         let stored: i64 = c
             .query_row(
                 "SELECT account_id FROM passkeys WHERE cred_id = 'cred-self'",
@@ -923,7 +862,8 @@ mod tests {
             invite_id: None,
             account_id: None,
         };
-        let err = complete_registration(&mut c, &info, "cred-x", "{}", "passkey").unwrap_err();
+        let err =
+            complete_registration(&mut c, &info, "cred-x", "{}", Some("passkey")).unwrap_err();
         assert_eq!(err.0, StatusCode::CONFLICT);
     }
 }

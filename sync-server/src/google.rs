@@ -56,7 +56,7 @@
 use crate::account::name_ok;
 use crate::auth::{mint_token, random_token};
 use crate::error::{internal, Rejection};
-use crate::{now_ms, AppState};
+use crate::{is_unique_violation, now_ms, AppState, TtlMap};
 use axum::{
     extract::{Path, Query, State},
     http::{
@@ -71,8 +71,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 /// `state` + PKCE `code_verifier` live in one `HttpOnly; Secure; SameSite=Lax`
 /// cookie, scoped to the callback path (nginx puts the API behind `/api`, so
@@ -151,85 +150,13 @@ fn google_of(state: &AppState) -> Result<&GoogleConfig, Rejection> {
     ))
 }
 
-struct FlowEntry {
-    /// The `app_session.rs` nonce this browser tab was opened with, if any.
-    app_session_nonce: Option<String>,
-    /// PKCE code verifier generated in `start`, sent back to Google in
-    /// `exchange_code` alongside the authorization code. Kept server-side
-    /// (not in the cookie) — the cookie only needs to prove "same browser
-    /// that started this", not carry the verifier itself.
-    code_verifier: String,
-    expires_at: i64,
-}
-
-struct TicketEntry {
-    name: String,
-    token: String,
-    expires_at: i64,
-}
-
 /// Ephemeral, in-memory, single-process — the same tradeoff `passkey::Pending`
-/// documents for WebAuthn ceremonies: ceremony state is short-lived and
-/// process-local anyway, so a database round trip buys nothing. A restart
-/// only ever loses a Google sign-in that was mid-flight, which just means
-/// starting over.
+/// documents for WebAuthn ceremonies. `flows` stores `(app_session_nonce,
+/// code_verifier)`; `tickets` stores one-shot `(name, token)` pickups.
 #[derive(Default)]
 pub(crate) struct Pending {
-    flows: Mutex<HashMap<String, FlowEntry>>,
-    tickets: Mutex<HashMap<String, TicketEntry>>,
-}
-
-impl Pending {
-    fn new_flow(&self, app_session_nonce: Option<String>, code_verifier: String) -> String {
-        let mut m = self.flows.lock().unwrap();
-        let now = now_ms();
-        m.retain(|_, v| v.expires_at > now);
-        let state = random_token();
-        m.insert(
-            state.clone(),
-            FlowEntry {
-                app_session_nonce,
-                code_verifier,
-                expires_at: now + FLOW_TTL_MS,
-            },
-        );
-        state
-    }
-
-    /// Single-use: a `state` value not found here is either unknown or
-    /// already spent, and both must be refused identically.
-    fn take_flow(&self, state: &str) -> Option<(Option<String>, String)> {
-        let mut m = self.flows.lock().unwrap();
-        let now = now_ms();
-        m.retain(|_, v| v.expires_at > now);
-        m.remove(state)
-            .map(|f| (f.app_session_nonce, f.code_verifier))
-    }
-
-    fn new_ticket(&self, name: String, token: String) -> String {
-        let mut m = self.tickets.lock().unwrap();
-        let now = now_ms();
-        m.retain(|_, v| v.expires_at > now);
-        let ticket = random_token();
-        m.insert(
-            ticket.clone(),
-            TicketEntry {
-                name,
-                token,
-                expires_at: now + TICKET_TTL_MS,
-            },
-        );
-        ticket
-    }
-
-    /// Single-use, like `take_flow` — a leaked or reloaded ticket must not be
-    /// collectible twice.
-    fn take_ticket(&self, ticket: &str) -> Option<(String, String)> {
-        let mut m = self.tickets.lock().unwrap();
-        let now = now_ms();
-        m.retain(|_, v| v.expires_at > now);
-        m.remove(ticket).map(|t| (t.name, t.token))
-    }
+    flows: TtlMap<(Option<String>, String)>,
+    tickets: TtlMap<(String, String)>,
 }
 
 /// `GET /auth/config`. Whether the client should show the Google button at
@@ -245,13 +172,8 @@ pub(crate) struct StartQuery {
     app_session: Option<String>,
 }
 
-/// Random 64-hex-char PKCE code verifier — well within the 43-128 character
-/// range RFC 7636 requires, and hex digits are all in its unreserved charset.
-fn generate_code_verifier() -> String {
-    random_token()
-}
-
-fn code_challenge(verifier: &str) -> String {
+/// PKCE S256 (RFC 7636); `oauth.rs` checks MCP clients' verifiers with it too.
+pub(crate) fn code_challenge(verifier: &str) -> String {
     URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()))
 }
 
@@ -283,9 +205,13 @@ pub(crate) async fn start(
     Query(q): Query<StartQuery>,
 ) -> Result<(HeaderMap, Redirect), Rejection> {
     let cfg = google_of(&state)?;
-    let verifier = generate_code_verifier();
+    let verifier = random_token();
     let challenge = code_challenge(&verifier);
-    let oauth_state = state.google_pending.new_flow(q.app_session, verifier);
+    let oauth_state = random_token();
+    state
+        .google_pending
+        .flows
+        .put(oauth_state.clone(), (q.app_session, verifier), FLOW_TTL_MS);
     let url = format!(
         "{AUTHORIZE_URL}?client_id={}&redirect_uri={}&response_type=code&scope={}&state={}\
          &access_type=online&prompt=select_account&code_challenge={}&code_challenge_method=S256",
@@ -358,7 +284,8 @@ pub(crate) async fn callback(
     // Single-use and TTL'd: a replayed or stale callback must not be honoured.
     let (app_session_nonce, code_verifier) = state
         .google_pending
-        .take_flow(&oauth_state)
+        .flows
+        .take(&oauth_state)
         .ok_or_else(|| {
             generic_callback_error(
                 "state not found in the pending-flow map (expired, replayed, or bogus)",
@@ -375,7 +302,11 @@ pub(crate) async fn callback(
         })
         .await?;
 
-    let ticket = state.google_pending.new_ticket(name, token);
+    let ticket = random_token();
+    state
+        .google_pending
+        .tickets
+        .put(ticket.clone(), (name, token), TICKET_TTL_MS);
     // The nonce rides in the URL *fragment*, not a query param: fragments are
     // never sent to a server (not even this one, on the next navigation) or
     // recorded in access logs — see CLAUDE.md, "Auth". `google_ticket` stays
@@ -399,7 +330,7 @@ pub(crate) async fn session(
     State(state): State<Arc<AppState>>,
     Path(ticket): Path<String>,
 ) -> Result<Json<Value>, Rejection> {
-    let (name, token) = state.google_pending.take_ticket(&ticket).ok_or((
+    let (name, token) = state.google_pending.tickets.take(&ticket).ok_or((
         StatusCode::NOT_FOUND,
         "That sign-in has already been collected or has expired.".into(),
     ))?;
@@ -553,9 +484,7 @@ fn find_or_create_account(conn: &mut Connection, email: &str) -> Result<(i64, St
                 params![candidate, now_ms(), email],
             ) {
                 Ok(_) => (tx.last_insert_rowid(), candidate),
-                Err(rusqlite::Error::SqliteFailure(e, _))
-                    if e.code == rusqlite::ErrorCode::ConstraintViolation =>
-                {
+                Err(e) if is_unique_violation(&e) => {
                     // Lost a race with someone else taking this exact name
                     // between the SELECT above and this INSERT.
                     create_distinct_account(&tx, &candidate, email)?
@@ -586,11 +515,7 @@ fn create_distinct_account(
             params![name, now_ms(), email],
         ) {
             Ok(_) => return Ok((conn.last_insert_rowid(), name)),
-            Err(rusqlite::Error::SqliteFailure(e, _))
-                if e.code == rusqlite::ErrorCode::ConstraintViolation =>
-            {
-                continue
-            }
+            Err(e) if is_unique_violation(&e) => continue,
             Err(e) => return Err(internal(e)),
         }
     }
@@ -758,12 +683,12 @@ mod tests {
             ) == Some(cookie_state.as_str())
         );
         assert!(
-            state.google_pending.take_flow(&cookie_state).is_some(),
+            state.google_pending.flows.take(&cookie_state).is_some(),
             "flow must still be pending"
         );
         assert!(
-            state.google_pending.take_flow(&cookie_state).is_none(),
-            "take_flow is single-use"
+            state.google_pending.flows.take(&cookie_state).is_none(),
+            "flows.take is single-use"
         );
     }
 
@@ -784,9 +709,12 @@ mod tests {
     #[tokio::test]
     async fn ticket_is_single_use() {
         let state = state_with(mem());
-        let ticket = state
-            .google_pending
-            .new_ticket("alice".into(), "tok-123".into());
+        let ticket = random_token();
+        state.google_pending.tickets.put(
+            ticket.clone(),
+            ("alice".into(), "tok-123".into()),
+            TICKET_TTL_MS,
+        );
 
         let first = session(State(state.clone()), Path(ticket.clone()))
             .await

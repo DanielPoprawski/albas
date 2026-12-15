@@ -75,10 +75,10 @@ const css = readFileSync(CSS, 'utf8');
 const files = [...walk(join(ROOT, 'src')), join(ROOT, 'index.html')].filter((f) => !f.endsWith('.d.ts'));
 const sources = files.map((f) => ({ path: relative(ROOT, f), text: readFileSync(f, 'utf8') }));
 
-/** A source's text with `//` lines, block comments and JSX comments blanked, so prose never counts as usage. */
+/** Blank comments while preserving line count so line-based checks still report exact line numbers. */
 function codeOnly(text) {
   return text
-    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, ''))
     .split('\n')
     .map((line) => (/^\s*(\/\/|\*)/.test(line) ? '' : line.replace(/\s\/\/.*$/, '')))
     .join('\n');
@@ -109,11 +109,10 @@ if (only('--classes')) {
   const declared = new Map(); // name -> kind
   for (const m of css.matchAll(/@utility\s+([a-z][a-z0-9-]*)/g)) declared.set(m[1], 'utility');
   // Plain selectors outside @theme / @utility / @keyframes bodies.
-  const stripped = css
+  const stripped = cssCode
     .replace(/@theme[^{]*\{[\s\S]*?\n\}/g, '')
     .replace(/@utility[^{]*\{[\s\S]*?\n\}/g, '')
-    .replace(/@keyframes[^{]*\{[\s\S]*?\n\}/g, '')
-    .replace(/\/\*[\s\S]*?\*\//g, '');
+    .replace(/@keyframes[^{]*\{[\s\S]*?\n\}/g, '');
   for (const m of stripped.matchAll(/\.([a-z][a-z0-9-]*)(?=[\s,.:{[>#)])/g)) {
     if (!declared.has(m[1])) declared.set(m[1], 'class');
   }
@@ -141,82 +140,16 @@ if (only('--classes')) {
 if (only('--utilities')) {
   const PALETTE =
     /^(?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-\d{2,3}$/;
-  const KEYWORDS = new Set([
-    'transparent',
-    'current',
-    'inherit',
-    'none',
-    'auto',
-    'solid',
-    'dashed',
-    'dotted',
-    'double',
-    'wavy',
-    'clip',
-    'ellipsis',
-    'wrap',
-    'nowrap',
-    'balance',
-    'pretty',
-    'left',
-    'right',
-    'center',
-    'justify',
-    'start',
-    'end',
-    'top',
-    'bottom',
-    'cover',
-    'contain',
-    'fixed',
-    'local',
-    'scroll',
-    'repeat',
-    'no-repeat',
-    'clone',
-    'slice',
-    'inset',
-    'hidden',
-    'thin',
-    'medium',
-    'thick',
-    'sans',
-    'serif',
-    'mono',
-    'normal',
-    'italic',
-    'ordinal',
-    'nums',
-    'xs',
-    'sm',
-    'base',
-    'lg',
-    'xl',
-    '2xl',
-    '3xl',
-    '4xl',
-    '5xl',
-    '6xl',
-    '7xl',
-    '8xl',
-    '9xl',
-    'offset',
-    'x',
-    'y',
-    'linear',
-    'radial',
-    'conic',
-    'collapse',
-    'separate',
-    'spacing',
-    'size',
-    'position',
-    'origin',
-  ]);
+  const KEYWORDS = new Set(
+    'transparent current inherit none auto solid dashed dotted double wavy clip ellipsis wrap nowrap balance pretty left right center justify start end top bottom cover contain fixed local scroll repeat no-repeat clone slice inset hidden thin medium thick sans serif mono normal italic ordinal nums xs sm base lg xl 2xl 3xl 4xl 5xl 6xl 7xl 8xl 9xl offset x y linear radial conic collapse separate spacing size position origin'.split(
+      ' ',
+    ),
+  );
   const known = (ns, name) => {
     if (KEYWORDS.has(name) || /^\[.*\]$/.test(name) || /^\(.*\)$/.test(name)) return true;
-    if (/^\d+(\.\d+)?$/.test(name) || /^\d+\/\d+$/.test(name)) return true; // sizes, fractions
-    if (colorNames.has(name)) return true;
+    if (/^\d+(\.\d+)?$/.test(name) || /^\d+\/\d+$/.test(name) || colorNames.has(name) || spacingNames.has(name)) {
+      return true;
+    }
     if (
       ns === 'font' &&
       (fontNames.has(name) ||
@@ -234,7 +167,7 @@ if (only('--utilities')) {
     )
       return true;
     if (
-      (ns === 'border' || ns === 'divide' || ns === 'outline' || ns === 'ring') &&
+      /^(border|divide|outline|ring)$/.test(ns) &&
       /^(\d+|[xytrbls]|[xytrbls]-\d+|solid|dashed|dotted|double|none|hidden|collapse|separate|inset|offset-\d+)$/.test(
         name,
       )
@@ -247,20 +180,15 @@ if (only('--utilities')) {
       )
     )
       return true;
-    if (ns === 'stroke' && /^\d+$/.test(name)) return true;
-    if ((ns === 'decoration' || ns === 'outline' || ns === 'ring') && /^\d+$/.test(name)) return true;
-    if (spacingNames.has(name)) return true;
+    if (/^(stroke|decoration|outline|ring)$/.test(ns) && /^\d+$/.test(name)) return true;
     if ((ns === 'ring' || ns === 'outline') && name.startsWith('offset-')) return known(ns, name.slice(7));
     return false;
   };
   const seen = new Map();
-  for (const s of sources) {
+  for (const s of code) {
     if (!s.path.endsWith('.tsx')) continue;
     const literalsOk = LITERAL_COLOR_ALLOWLIST.includes(s.path);
-    // Class strings live inside quotes on one line; scan per line so an
-    // apostrophe in a comment elsewhere can't swallow half the file.
     s.text.split('\n').forEach((line, i) => {
-      if (/^\s*(\/\/|\*|\/\*|\{\/\*)/.test(line)) return;
       for (const q of line.matchAll(/(['"`])([^'"`]*)\1/g)) {
         for (const tok of q[2].split(/\s+/)) {
           const base = tok.split(':').pop(); // strip variants (hover:, md:, …)
@@ -281,11 +209,10 @@ if (only('--utilities')) {
             seen.set(`${tok} (Tailwind palette, not a token)`, `${s.path}:${i + 1}`);
             continue;
           }
-          if ((name === 'white' || name === 'black') && !literalsOk) {
-            seen.set(`${tok} (literal colour — use a token)`, `${s.path}:${i + 1}`);
+          if (name === 'white' || name === 'black') {
+            if (!literalsOk) seen.set(`${tok} (literal colour — use a token)`, `${s.path}:${i + 1}`);
             continue;
           }
-          if (name === 'white' || name === 'black') continue;
           if (!known(ns, name)) seen.set(`${tok} (no @theme key for ${ns}-${name})`, `${s.path}:${i + 1}`);
         }
       }
@@ -331,10 +258,9 @@ if (only('--tokens')) {
   if (!missing) console.log(`✓ every colour key has its tokens in both themes (${keys.length} keys)`);
 
   const hexHits = [];
-  for (const s of sources) {
+  for (const s of code) {
     if (HEX_ALLOWLIST.includes(s.path) || s.path.endsWith('.html')) continue;
     s.text.split('\n').forEach((line, i) => {
-      if (/^\s*(\/\/|\*|\/\*)/.test(line)) return; // comments
       const hex = /#[0-9a-fA-F]{6}\b|#[0-9a-fA-F]{3}\b(?![0-9a-fA-F])/.test(line) && !/#\{/.test(line);
       const fn = /\b(rgba?|hsla?)\(/.test(line);
       if (hex || fn) hexHits.push(`${s.path}:${i + 1}: ${line.trim().slice(0, 90)}`);
@@ -387,6 +313,15 @@ if (only('--px')) {
 
 /* ── (g) nothing declared in @theme or @keyframes goes unused ─────────── */
 if (only('--theme')) {
+  const NS_PREFIX = {
+    color:
+      'bg|text|border(?:-[tblrxy])?|ring|fill|stroke|outline|accent|decoration|divide|caret|placeholder|from|via|to',
+    spacing:
+      'p|px|py|pt|pr|pb|pl|m|mx|my|mt|mr|mb|ml|gap|gap-x|gap-y|w|h|size|min-w|max-w|min-h|max-h|top|right|bottom|left|inset|space-x|space-y',
+    font: 'font',
+    shadow: 'shadow',
+    text: 'text',
+  };
   const allCode = code.map((s) => s.text).join('\n');
   const unused = [];
   for (const key of themeKeys) {
@@ -395,10 +330,11 @@ if (only('--theme')) {
     const name = rest.join('-');
     if (!name) continue;
     const escaped = name.replace(/[-/\\^$*+?.()|[\]{}]/g, '\\$&');
-    // A utility (`bg-accent`, `px-sm`, `max-wide:`), an `@apply`, or a `var()`.
+    const prefix = NS_PREFIX[ns] ?? '[a-z-]+';
+    const utilRe = new RegExp(`(?<![\\w-])(?:${prefix})-${escaped}(?![\\w-])`);
     const used =
-      new RegExp(`(?<![\\w-])[a-z-]+-${escaped}(?![\\w-])`).test(allCode) ||
-      new RegExp(`(?<![\\w-])[a-z-]+-${escaped}(?![\\w-])`).test(cssCode) ||
+      utilRe.test(allCode) ||
+      utilRe.test(cssCode) ||
       (ns === 'breakpoint' && new RegExp(`(?<![\\w-])(max-)?${escaped}:`).test(allCode)) ||
       new RegExp(`var\\(--${key}\\)`).test(allCode + cssCode);
     if (!used) unused.push(`--${key}`);

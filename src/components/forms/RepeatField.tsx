@@ -4,7 +4,7 @@ import { NTH_WORDS } from '../../seedLogic';
 import type { FirstDayOfWeek, Repeat, RepeatUnit } from '../../types';
 import { Select } from '../ui/select';
 import { DateField } from './DateField';
-import { CheckboxRow, inputClass } from './shared';
+import { CheckboxRow } from './shared';
 
 /**
  * The repeat rule as the form holds it: every branch's inputs live side by
@@ -235,6 +235,10 @@ export function repeatError(d: RepeatDraft): string | null {
   return buildRepeat(d, '') ? null : 'Enter a number of 1 or more.';
 }
 
+const DAY_TOGGLE = 'h-8 max-md:h-10 text-xs font-bold transition-all cursor-pointer';
+const dayToggleClass = (active: boolean) =>
+  cn(DAY_TOGGLE, active ? 'bg-accent text-on-accent' : 'bg-subtle-strong text-ink-muted hover:bg-line-strong');
+
 /** The seven weekday toggles, in the user's week order. */
 export function WeekdayPicker({
   value,
@@ -257,10 +261,7 @@ export function WeekdayPicker({
             type="button"
             aria-pressed={active}
             onClick={() => onChange(active ? value.filter((d) => d !== day) : [...value, day])}
-            className={cn(
-              'flex-1 h-8 max-md:h-10 text-xs font-bold transition-all cursor-pointer',
-              active ? 'bg-accent text-on-accent' : 'bg-subtle-strong text-ink-muted hover:bg-line-strong',
-            )}
+            className={cn('flex-1', dayToggleClass(active))}
           >
             {label}
           </button>
@@ -289,11 +290,7 @@ function MonthDayPicker({
         type="button"
         aria-pressed={active}
         onClick={() => onChange(active ? days.filter((d) => d !== day) : [...days, day])}
-        className={cn(
-          'h-8 max-md:h-10 text-xs font-bold transition-all cursor-pointer',
-          active ? 'bg-accent text-on-accent' : 'bg-subtle-strong text-ink-muted hover:bg-line-strong',
-          className,
-        )}
+        className={cn(dayToggleClass(active), className)}
       >
         {label}
       </button>
@@ -349,7 +346,7 @@ export function RepeatField({
             type="number"
             min="1"
             aria-label="Repeat interval"
-            className={`${inputClass} text-center w-[4.5rem]`}
+            className="field-input text-center w-[4.5rem]"
             value={value.n}
             onChange={(e) => patch({ n: e.target.value })}
           />
@@ -411,7 +408,7 @@ export function RepeatField({
             type="number"
             min="1"
             aria-label="Times per period"
-            className={`${inputClass} text-center w-[4.5rem]`}
+            className="field-input text-center w-[4.5rem]"
             value={value.times}
             onChange={(e) => patch({ times: e.target.value })}
           />

@@ -2,7 +2,6 @@ import { useState } from 'react';
 import { cn } from '@/lib/utils';
 import { useApp } from '../../context/AppContext';
 import { bySort, moveSorted, nextSort } from '../../seedLogic';
-import { inputClass } from '../forms/shared';
 import { Button, IconButton } from '../ui/button';
 import { Icon } from '../ui/icon';
 import { Card } from './shared';
@@ -98,7 +97,7 @@ export function ListsCard() {
         {sorted.map((l, i) => (
           <div key={l.id} className="flex items-center gap-sm flex-wrap">
             <input
-              className={`${inputClass} flex-[1_1_10rem] min-w-32`}
+              className="field-input flex-[1_1_10rem] min-w-32"
               value={l.name}
               aria-label="List name"
               onChange={(e) => updateList(l.id, { name: e.target.value })}
@@ -117,7 +116,7 @@ export function ListsCard() {
 
         <div className={cn('pt-xs flex items-center gap-sm flex-wrap', sorted.length > 0 && 'border-t border-line')}>
           <input
-            className={`${inputClass} flex-[1_1_10rem] min-w-32`}
+            className="field-input flex-[1_1_10rem] min-w-32"
             placeholder="New list name"
             value={newName}
             onChange={(e) => setNewName(e.target.value)}

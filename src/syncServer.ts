@@ -115,3 +115,15 @@ export function apiError(res: ApiResponse, fallback: string): string {
   const msg = typeof message === 'string' ? message.trim() : '';
   return msg || `${fallback} (HTTP ${res.status}).`;
 }
+
+/** `apiRequest` that throws `apiError` on non-2xx and returns the typed body. */
+export async function apiJson<T>(
+  method: 'GET' | 'POST' | 'PUT' | 'DELETE',
+  path: string,
+  fallbackError: string,
+  opts?: { body?: unknown; fallback?: { server: string; token: string | null } },
+): Promise<T> {
+  const res = await apiRequest(method, path, opts?.body, opts?.fallback);
+  if (res.status < 200 || res.status >= 300) throw new Error(apiError(res, fallbackError));
+  return res.body as T;
+}

@@ -13,18 +13,13 @@ import {
 
 // --- Transport: the `/api` base URL join, JSON headers, `res.ok` checking and
 // error-body parsing, so the calls below don't each reimplement it.
-/** Base error for every non-2xx response from `request()`. `status` is the
- * HTTP status code; `body` is the raw (trimmed) response text, when any —
- * callers that need the untouched body (e.g. a lockout's fallback copy) read
- * that instead of `message`, which always has a generic fallback baked in. */
+/** Base error for every non-2xx response from `request()`. */
 export class ApiError extends Error {
   status: number;
-  body?: string;
-  constructor(message: string, status: number, body?: string) {
+  constructor(message: string, status: number) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
-    this.body = body;
   }
 }
 
@@ -35,25 +30,6 @@ interface RequestOptions {
   /** JSON-serialized and sent with `content-type: application/json` when set. */
   body?: unknown;
   headers?: Record<string, string>;
-}
-
-/** The server's error bodies are plain text today (see `sync-server/src/
- * password.rs` et al. — every handler returns `(StatusCode, String)`), but
- * this also accepts a JSON `{error}`/`{message}` body without extra callers
- * needing to know which shape came back. */
-function errorMessageFrom(raw: string): string {
-  if (!raw) return '';
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    if (parsed && typeof parsed === 'object') {
-      const obj = parsed as Record<string, unknown>;
-      if (typeof obj.error === 'string') return obj.error;
-      if (typeof obj.message === 'string') return obj.message;
-    }
-  } catch {
-    // Not JSON — the plain-text case, which is the common one.
-  }
-  return raw;
 }
 
 async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
@@ -70,8 +46,9 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
 
   if (!res.ok) {
     const raw = (await res.text().catch(() => '')).trim();
-    const message = errorMessageFrom(raw) || `Request failed (${res.status}).`;
-    throw new ApiError(message, res.status, raw || undefined);
+    const fallback =
+      res.status === 423 ? 'Too many failed attempts. Try again in a few minutes.' : `Request failed (${res.status}).`;
+    throw new ApiError(raw || fallback, res.status);
   }
   if (res.status === 204) return undefined as T;
   return (await res.json()) as T;
@@ -109,34 +86,11 @@ export class TotpRequiredError extends ApiError {
   }
 }
 
-function post<T>(path: string, body?: unknown): Promise<T> {
-  return request<T>(path, { method: 'POST', body });
-}
-
-function get<T>(path: string, token?: string): Promise<T> {
-  return request<T>(path, { token });
-}
-
-/** `post`, with the signed-in session's bearer token. */
-function postAuthed<T>(path: string, token: string, body?: unknown): Promise<T> {
-  return request<T>(path, { method: 'POST', token, body });
-}
-
 // --- Password: the mandatory first credential ---
 
 /** `POST /register/password`: creates the account and signs this browser in. */
 export function registerWithPassword(name: string, password: string): Promise<Session> {
-  return post<Session>('/register/password', { name, password });
-}
-
-/** Thrown by `loginWithPassword`/`enrollTotp` on a `423` — the account (or
- * this specific credential on it) is temporarily locked out after repeated
- * failures. See `sync-server/src/lockout.rs`. */
-export class LockedOutError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'LockedOutError';
-  }
+  return request<Session>('/register/password', { method: 'POST', body: { name, password } });
 }
 
 /**
@@ -154,11 +108,8 @@ export async function loginWithPassword(
     const body: Record<string, string> = { name, password };
     if (code) body.code = code;
     if (recoveryCode) body.recoveryCode = recoveryCode;
-    return await post<Session>('/login/password', body);
+    return await request<Session>('/login/password', { method: 'POST', body });
   } catch (e) {
-    if (e instanceof ApiError && e.status === 423) {
-      throw new LockedOutError(e.message || 'Too many failed attempts. Try again in a few minutes.');
-    }
     // 428 is the server's "confirmed authenticator, no code sent" — distinct
     // from a wrong password, which stays 401. (Older servers said 401 with
     // this exact message; both are matched.)
@@ -182,11 +133,7 @@ export async function loginWithPassword(
  * keeps `get()` synchronous with the click.
  */
 export function loginStart(): Promise<AuthenticationChallenge> {
-  return post<AuthenticationChallenge>('/login/start');
-}
-
-function loginFinish(authId: string, credential: PublicKeyCredential): Promise<Session> {
-  return post<Session>('/login/finish', { authId, credential: serializeAssertedCredential(credential) });
+  return request<AuthenticationChallenge>('/login/start', { method: 'POST' });
 }
 
 /** Full passkey login ceremony. Usernameless — the authenticator identifies the account. */
@@ -196,7 +143,10 @@ export async function loginWithPasskey(challenge?: AuthenticationChallenge): Pro
     prepareRequestOptions(options.publicKey),
   )) as PublicKeyCredential | null;
   if (!credential) throw new Error('Sign-in was cancelled.');
-  return loginFinish(authId, credential);
+  return request<Session>('/login/finish', {
+    method: 'POST',
+    body: { authId, credential: serializeAssertedCredential(credential) },
+  });
 }
 
 /** What `GET /passkeys` lists for the signed-in account. */
@@ -207,7 +157,7 @@ export interface PasskeyInfo {
 }
 
 export function listPasskeys(token: string): Promise<PasskeyInfo[]> {
-  return get<PasskeyInfo[]>('/passkeys', token);
+  return request<PasskeyInfo[]>('/passkeys', { token });
 }
 
 /**
@@ -217,12 +167,16 @@ export function listPasskeys(token: string): Promise<PasskeyInfo[]> {
  * session — the browser keeps the one it has.
  */
 export async function addPasskey(token: string): Promise<{ name: string; credId: string }> {
-  const { regId, options } = await postAuthed<RegistrationChallenge>('/passkeys/start', token);
+  const { regId, options } = await request<RegistrationChallenge>('/passkeys/start', { method: 'POST', token });
   const credential = (await navigator.credentials.create(
     prepareCreationOptions(options.publicKey),
   )) as PublicKeyCredential | null;
   if (!credential) throw new Error('Passkey creation was cancelled.');
-  return postAuthed('/passkeys/finish', token, { regId, credential: serializeCreatedCredential(credential) });
+  return request('/passkeys/finish', {
+    method: 'POST',
+    token,
+    body: { regId, credential: serializeCreatedCredential(credential) },
+  });
 }
 
 // --- Google sign-in (server-side OAuth; see sync-server/src/google.rs) ---
@@ -238,7 +192,7 @@ export interface AuthConfig {
 }
 
 export function getAuthConfig(): Promise<AuthConfig> {
-  return get<AuthConfig>('/auth/config');
+  return request<AuthConfig>('/auth/config');
 }
 
 /**
@@ -261,7 +215,7 @@ export function startGoogleSignIn(appSession?: string | null): void {
  * for `{name, token}`, the same shape every other login method resolves to.
  */
 export function claimGoogleTicket(ticket: string): Promise<Session> {
-  return get<Session>(`/auth/google/session/${encodeURIComponent(ticket)}`);
+  return request<Session>(`/auth/google/session/${encodeURIComponent(ticket)}`);
 }
 
 // --- App session handoff ---
@@ -283,27 +237,31 @@ export function claimAppSession(nonce: string, token: string): Promise<AppSessio
   return request<AppSessionClaim>('/app-session/claim', { method: 'POST', token, body: { nonce } });
 }
 
+// --- OAuth consent for AI assistants (`Authorize.tsx`, sync-server/src/oauth.rs) ---
+
+/** The registered client's name; rejects unless `redirectUri` is one it registered. */
+export function getOAuthClient(clientId: string, redirectUri: string): Promise<{ name: string }> {
+  const q = new URLSearchParams({ client_id: clientId, redirect_uri: redirectUri });
+  return request<{ name: string }>(`/oauth/client?${q}`);
+}
+
+export interface OAuthApproval {
+  clientId: string;
+  redirectUri: string;
+  codeChallenge: string;
+  codeChallengeMethod: string;
+}
+
+/** Allow: a single-use code for the signed-in account, bound to the PKCE challenge. */
+export function approveOAuth(token: string, approval: OAuthApproval): Promise<{ code: string }> {
+  return request<{ code: string }>('/oauth/authorize', { method: 'POST', token, body: approval });
+}
+
 // --- TOTP (two-factor authentication) ---
 //
 // Enrollment/management from the signed-in page (`SignedIn.tsx`) — a second
 // factor for password login only, never for passkeys (see
 // sync-server/src/totp.rs's module doc comment for why).
-
-async function authedRequest<T>(
-  method: 'GET' | 'POST' | 'DELETE',
-  path: string,
-  token: string,
-  body?: unknown,
-): Promise<T> {
-  try {
-    return await request<T>(path, { method, token, body });
-  } catch (e) {
-    if (e instanceof ApiError && e.status === 423) {
-      throw new LockedOutError(e.body || 'Too many failed attempts. Try again in a few minutes.');
-    }
-    throw e;
-  }
-}
 
 export interface TotpStatus {
   enrolled: boolean;
@@ -311,7 +269,7 @@ export interface TotpStatus {
 }
 
 export function getTotpStatus(token: string): Promise<TotpStatus> {
-  return authedRequest<TotpStatus>('GET', '/totp', token);
+  return request<TotpStatus>('/totp', { token });
 }
 
 export interface TotpEnrollment {
@@ -323,7 +281,7 @@ export interface TotpEnrollment {
  * totp.rs`'s `enroll_start` doc comment for why a bearer token alone isn't
  * treated as proof enough to mint a fresh 2FA secret. */
 export function enrollTotp(token: string, password: string): Promise<TotpEnrollment> {
-  return authedRequest<TotpEnrollment>('POST', '/totp/enroll', token, { password });
+  return request<TotpEnrollment>('/totp/enroll', { method: 'POST', token, body: { password } });
 }
 
 export interface TotpConfirmation {
@@ -334,9 +292,9 @@ export interface TotpConfirmation {
 }
 
 export function confirmTotp(token: string, code: string): Promise<TotpConfirmation> {
-  return authedRequest<TotpConfirmation>('POST', '/totp/confirm', token, { code });
+  return request<TotpConfirmation>('/totp/confirm', { method: 'POST', token, body: { code } });
 }
 
 export function disableTotp(token: string): Promise<void> {
-  return authedRequest<void>('DELETE', '/totp', token);
+  return request<void>('/totp', { method: 'DELETE', token });
 }

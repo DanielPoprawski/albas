@@ -3,7 +3,8 @@
 ## Overview
 
 `web/` is a Bun + React app serving **the public site** on `albas.danni-dev.com` (`/`,
-`/login`, `/register`, `/offline`) — splash screen, password sign-in (primary, + TOTP if
+`/login`, `/register`, `/offline`, and `/authorize` — the consent page of an AI assistant's OAuth sign-in,
+`Authorize.tsx` over `sync-server/src/oauth.rs`) — splash screen, password sign-in (primary, + TOTP if
 enrolled) with passkey as the alternative, password registration (the mandatory first
 credential), a signed-in page that adds passkeys, and an offline-usage explainer. Built from
 `App.tsx` / `frontend.tsx`, styled by plain CSS in `src/index.css`.

@@ -31,6 +31,10 @@ ureq = { version = "2", features = ["json"] }
 # The keyring crate has no Android backend, so the sync token falls back to the
 # app-private SQLite file there. See src/token_store.rs.
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+# `albas mcp` (src/mcp.rs): the AI-assistant tools, shared with sync-server, and
+# the data dir Tauri's `app_data_dir` resolves to, without a running app.
+albas-mcp = { path = "../mcp" }
+dirs = "6"
 keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service"] }
 
 [target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]

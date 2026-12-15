@@ -4,9 +4,9 @@ import { COLOR_CLASSES } from '../../colors';
 import { useApp } from '../../context/AppContext';
 import { fmt } from '../../dates';
 import { type Occurrence, shortTime, timeToMinutes } from '../../seedLogic';
-import { seedTitle, sharedOpacity, sharedTitleAttr } from '../../sharedLogic';
-import { Icon } from '../ui/icon';
+import { sharedOpacity, sharedTitleAttr } from '../../sharedLogic';
 import { occDone } from './monthModel';
+import { OccurrenceBody } from './monthParts';
 
 /**
  * `--day-col`, set on an hour-grid scroller: one day column is an equal share
@@ -91,7 +91,7 @@ interface Props {
 }
 
 export function HourGrid({ days, occurrences, scrollRef, onEdit, onToggle, onSelectDate, onAddAt }: Props) {
-  const { colorOf, iconOf } = useApp();
+  const { colorOf } = useApp();
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -170,7 +170,6 @@ export function HourGrid({ days, occurrences, scrollRef, onEdit, onToggle, onSel
             {/* timed blocks: a tint fill, a mark-coloured left rule and text (via `border-current`) */}
             {positioned.map(({ occ, startMin, endMin, lane, lanes }) => {
               const c = COLOR_CLASSES[colorOf(occ.seed)];
-              const icon = iconOf(occ.seed);
               const done = !!occ.seed.track && occDone(occ);
               const minutes = endMin - startMin;
               return (
@@ -196,20 +195,12 @@ export function HourGrid({ days, occurrences, scrollRef, onEdit, onToggle, onSel
                   }}
                 >
                   <div className="flex items-center gap-1 text-xs font-bold overflow-hidden whitespace-nowrap">
-                    {occ.seed.track && !occ.seed.sharedBy && (
-                      <Icon
-                        name={done ? 'check_box' : 'check_box_outline_blank'}
-                        size="micro"
-                        className="cursor-pointer"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onToggle(occ);
-                        }}
-                      />
-                    )}
-                    {icon && <Icon name={icon} size="micro" />}
-                    {/* IMPORTANT: Never truncate the titles */}
-                    <span className={cn('min-w-0', done && 'line-through opacity-50')}>{seedTitle(occ.seed)}</span>
+                    <OccurrenceBody
+                      occ={occ}
+                      done={done}
+                      onToggle={onToggle}
+                      titleClassName={done ? 'line-through opacity-50' : undefined}
+                    />
                   </div>
                   {minutes >= 45 && (
                     <div className="text-xs opacity-70 overflow-hidden whitespace-nowrap">

@@ -8,7 +8,6 @@ import {
   disableTotp,
   enrollTotp,
   getTotpStatus,
-  LockedOutError,
   listPasskeys,
   type PasskeyInfo,
   type Session,
@@ -40,6 +39,51 @@ type TotpFlow =
   | { step: 'password' }
   | { step: 'code'; secret: string }
   | { step: 'recovery-codes'; codes: string[] };
+
+function TotpStepForm({
+  onSubmit,
+  prompt,
+  secret,
+  inputProps,
+  value,
+  onChange,
+  busy,
+  busyLabel,
+  submitLabel,
+  error,
+  onCancel,
+}: {
+  onSubmit: (e: React.SubmitEvent<HTMLFormElement>) => void;
+  prompt: string;
+  secret?: string;
+  inputProps: React.InputHTMLAttributes<HTMLInputElement>;
+  value: string;
+  onChange: (value: string) => void;
+  busy: boolean;
+  busyLabel: string;
+  submitLabel: string;
+  error: string | null;
+  onCancel: () => void;
+}) {
+  return (
+    <form onSubmit={onSubmit} className="passkey-note">
+      {prompt}
+      {secret && <div className="code-block mt-2">{secret}</div>}
+      <div className={secret ? 'form-group' : 'form-group mt-3'}>
+        <input {...inputProps} value={value} onChange={(e) => onChange(e.target.value)} autoFocus required />
+      </div>
+      {error && <div className="form-error">{error}</div>}
+      <div className="form-actions">
+        <button type="submit" className="btn-primary" disabled={busy}>
+          {busy ? busyLabel : submitLabel}
+        </button>
+        <button type="button" className="btn-text" onClick={onCancel}>
+          Cancel
+        </button>
+      </div>
+    </form>
+  );
+}
 
 function TotpSection({ token, onSessionDead }: { token: string; onSessionDead: () => void }) {
   const [status, setStatus] = useState<TotpStatus | null>(null);
@@ -84,53 +128,49 @@ function TotpSection({ token, onSessionDead }: { token: string; onSessionDead: (
     setError(null);
   };
 
-  const submitPassword = async (e: React.SubmitEvent<HTMLFormElement>) => {
-    e.preventDefault();
+  const run = async (action: () => Promise<void>, fallback: string, checkSession = false) => {
     setBusy(true);
     setError(null);
     try {
+      await action();
+    } catch (err) {
+      if (checkSession && isDeadSession(err)) return onSessionDead();
+      setError(err instanceof Error ? err.message : fallback);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const submitPassword = (e: React.SubmitEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    void run(async () => {
       const { secret } = await enrollTotp(token, password);
       setFlow({ step: 'code', secret });
       setPassword('');
       setCode('');
-    } catch (err) {
-      setError(
-        err instanceof LockedOutError ? err.message : err instanceof Error ? err.message : "Couldn't start enrollment.",
-      );
-    } finally {
-      setBusy(false);
-    }
+    }, "Couldn't start enrollment.");
   };
 
-  const submitCode = async (e: React.SubmitEvent<HTMLFormElement>) => {
+  const submitCode = (e: React.SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
-    setBusy(true);
-    setError(null);
-    try {
+    void run(async () => {
       const { recoveryCodes } = await confirmTotp(token, code);
       setFlow({ step: 'recovery-codes', codes: recoveryCodes });
       refresh();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "That code didn't match. Try again.");
-    } finally {
-      setBusy(false);
-    }
+    }, "That code didn't match. Try again.");
   };
 
-  const disable = async () => {
+  const disable = () => {
     if (!window.confirm('Turn off two-factor authentication for this account?')) return;
-    setBusy(true);
-    setError(null);
-    try {
-      await disableTotp(token);
-      setFlow({ step: 'idle' });
-      refresh();
-    } catch (err) {
-      if (isDeadSession(err)) return onSessionDead();
-      setError(err instanceof Error ? err.message : "Couldn't turn off two-factor authentication.");
-    } finally {
-      setBusy(false);
-    }
+    void run(
+      async () => {
+        await disableTotp(token);
+        setFlow({ step: 'idle' });
+        refresh();
+      },
+      "Couldn't turn off two-factor authentication.",
+      true,
+    );
   };
 
   if (flow.step === 'recovery-codes') {
@@ -148,58 +188,36 @@ function TotpSection({ token, onSessionDead }: { token: string; onSessionDead: (
 
   if (flow.step === 'password') {
     return (
-      <form onSubmit={submitPassword} className="passkey-note">
-        Enter your password to start setting up two-factor authentication.
-        <div className="form-group mt-3">
-          <input
-            type="password"
-            placeholder="Password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            autoFocus
-            required
-          />
-        </div>
-        {error && <div className="form-error">{error}</div>}
-        <div className="form-actions">
-          <button type="submit" className="btn-primary" disabled={busy}>
-            {busy ? 'Working…' : 'Continue'}
-          </button>
-          <button type="button" className="btn-text" onClick={cancelEnroll}>
-            Cancel
-          </button>
-        </div>
-      </form>
+      <TotpStepForm
+        onSubmit={submitPassword}
+        prompt="Enter your password to start setting up two-factor authentication."
+        inputProps={{ type: 'password', placeholder: 'Password' }}
+        value={password}
+        onChange={setPassword}
+        busy={busy}
+        busyLabel="Working…"
+        submitLabel="Continue"
+        error={error}
+        onCancel={cancelEnroll}
+      />
     );
   }
 
   if (flow.step === 'code') {
     return (
-      <form onSubmit={submitCode} className="passkey-note">
-        Enter this secret into your authenticator app (Google Authenticator, 1Password, …), then enter the 6-digit code
-        it shows:
-        <div className="code-block mt-2">{flow.secret}</div>
-        <div className="form-group">
-          <input
-            type="text"
-            inputMode="numeric"
-            placeholder="123456"
-            value={code}
-            onChange={(e) => setCode(e.target.value)}
-            autoFocus
-            required
-          />
-        </div>
-        {error && <div className="form-error">{error}</div>}
-        <div className="form-actions">
-          <button type="submit" className="btn-primary" disabled={busy}>
-            {busy ? 'Verifying…' : 'Confirm'}
-          </button>
-          <button type="button" className="btn-text" onClick={cancelEnroll}>
-            Cancel
-          </button>
-        </div>
-      </form>
+      <TotpStepForm
+        onSubmit={submitCode}
+        prompt="Enter this secret into your authenticator app (Google Authenticator, 1Password, …), then enter the 6-digit code it shows:"
+        secret={flow.secret}
+        inputProps={{ type: 'text', inputMode: 'numeric', placeholder: '123456' }}
+        value={code}
+        onChange={setCode}
+        busy={busy}
+        busyLabel="Verifying…"
+        submitLabel="Confirm"
+        error={error}
+        onCancel={cancelEnroll}
+      />
     );
   }
 

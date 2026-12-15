@@ -2,24 +2,15 @@ import * as React from 'react';
 
 import { cn } from '@/lib/utils';
 
-export type ButtonVariant = 'primary' | 'secondary' | 'ghost';
+export type ButtonVariant = 'primary' | 'ghost';
 export type ButtonSize = 'sm' | 'md';
-export type IconButtonVariant = 'primary' | 'ghost' | 'accent2';
+export type IconButtonVariant = 'ghost' | 'accent2';
 
-/**
- * Three variants, and that is the whole vocabulary: solid purple for the one
- * action a screen is about, an outlined purple for the alternative beside it,
- * and a text-weight ghost for everything that isn't either. Anything a design
- * draws that isn't one of these is a link or an icon button, not a fourth
- * variant.
- */
 const VARIANTS: Record<ButtonVariant, string> = {
   primary: 'bg-accent text-on-accent border border-accent hover:bg-accent-hover hover:border-accent-hover',
-  secondary: 'bg-surface text-accent border border-accent hover:bg-accent-tint',
   ghost: 'bg-transparent text-ink-secondary border border-transparent hover:bg-subtle hover:text-ink',
 };
 
-/** Padding on the spacing steps: `md` is 0.5rem×0.75rem, `sm` the narrower 0.5rem×0.5rem icon-row size. */
 const SIZES: Record<ButtonSize, string> = {
   sm: 'px-2 py-2',
   md: 'px-3 py-2',
@@ -50,22 +41,10 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
 );
 Button.displayName = 'Button';
 
-/**
- * A square button holding one icon — the calendar's ‹ › steppers. Sized 1.75rem
- * to match the design's `.calendar-header button`, which is the only place a
- * bare icon sits on its own border.
- */
-/**
- * `ghost` is the design's one bordered icon square; `primary` is the same
- * square filled with the accent; `accent2` is the calendar's ‹ › steppers,
- * filled with the secondary accent and warming to the accent on hover.
- */
 const ICON_VARIANTS: Record<IconButtonVariant, string> = {
   ghost: 'icon-btn',
-  primary:
-    'size-[1.75rem] items-center justify-center border border-accent bg-accent text-on-accent transition-colors duration-150 hover:bg-accent-hover',
   accent2:
-    'size-[1.75rem] items-center justify-center border-0 bg-accent-2 text-on-accent-2 transition-colors duration-150 hover:bg-accent',
+    'size-7 items-center justify-center border-0 bg-accent-2 text-on-accent-2 transition-colors duration-150 hover:bg-accent',
 };
 
 export interface IconButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {

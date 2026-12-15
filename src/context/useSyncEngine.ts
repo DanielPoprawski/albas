@@ -209,7 +209,9 @@ export function useSyncEngine({
 
   // Backgrounding (Android has no close event): flush, then push. Fire and
   // forget — the OS may kill the process before the sync lands, in which case
-  // the next launch's sync carries it.
+  // the next launch's sync carries it. Coming back pulls, so what an AI
+  // assistant added meanwhile shows up on return: through the server
+  // (`/mcp`), or straight into this database (`albas mcp`, desktop).
   useEffect(() => {
     if (!inTauri()) return;
     const push = () => {
@@ -219,16 +221,26 @@ export function useSyncEngine({
         .then(() => syncNowRef.current())
         .catch(() => {});
     };
+    const onReturn = () => {
+      ipc
+        .externalChanges()
+        .then((changed) => (changed ? reloadRef.current() : undefined))
+        .catch(() => {});
+      scheduleSync();
+    };
     const onVisibility = () => {
       if (document.hidden) push();
+      else onReturn();
     };
     document.addEventListener('visibilitychange', onVisibility);
     window.addEventListener('pagehide', push);
+    window.addEventListener('focus', onReturn);
     return () => {
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('pagehide', push);
+      window.removeEventListener('focus', onReturn);
     };
-  }, []);
+  }, [scheduleSync]);
 
   // Rust owns the stamp, and not every sync passes through `syncNow`: the
   // browser sign-in flow (`useBrowserSignIn`) syncs from inside the poll

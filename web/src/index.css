@@ -159,16 +159,19 @@ button:disabled {
   padding-top: 24px;
   border-top: 1px solid var(--border);
 }
-.offline-link {
-  font-size: 13px;
-  color: var(--text-muted);
+.offline-link,
+.form-footer-link {
   cursor: pointer;
-  transition: color 0.2s;
   text-decoration: none;
   background: none;
   border: none;
   padding: 0;
   font-family: inherit;
+}
+.offline-link {
+  font-size: 13px;
+  color: var(--text-muted);
+  transition: color 0.2s;
   font-weight: 400;
 }
 .offline-link:hover {
@@ -225,7 +228,6 @@ label {
   text-transform: uppercase;
   letter-spacing: 0.5px;
 }
-input[type="email"],
 input[type="text"],
 input[type="password"] {
   width: 100%;
@@ -280,45 +282,37 @@ input::placeholder {
 }
 .form-footer-link {
   color: var(--accent);
-  cursor: pointer;
-  text-decoration: none;
   font-weight: 600;
-  background: none;
-  border: none;
-  font-family: inherit;
   font-size: inherit;
-  padding: 0;
 }
 .form-footer-link:hover {
   text-decoration: underline;
 }
 
+.passkey-note,
+.offline-note,
+.form-error {
+  padding: 12px 16px;
+  font-size: 13px;
+  line-height: 1.5;
+}
 .passkey-note {
   background: var(--accent-tint);
   border-left: 4px solid var(--accent);
-  padding: 12px 16px;
-  font-size: 13px;
   color: var(--accent-ink);
   margin-top: 20px;
-  line-height: 1.5;
 }
 .offline-note {
   background: var(--warn-tint);
   border-left: 4px solid var(--warn);
-  padding: 12px 16px;
-  font-size: 13px;
   color: var(--warn-ink);
   margin-bottom: 20px;
-  line-height: 1.5;
 }
 .form-error {
   background: var(--danger-tint);
   border-left: 4px solid var(--danger);
-  padding: 12px 16px;
-  font-size: 13px;
   color: var(--danger-ink);
   margin-top: 16px;
-  line-height: 1.5;
 }
 
 /* "or" divider between a primary sign-in method and Google */

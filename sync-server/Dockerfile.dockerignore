@@ -1,0 +1,9 @@
+# The build context is the repo root, since the server depends on ../mcp —
+# so this allowlists (BuildKit reads `<Dockerfile>.dockerignore` before a root
+# .dockerignore): node_modules/ and the target/ dirs out there run to GBs.
+*
+!mcp/Cargo.toml
+!mcp/src
+!sync-server/Cargo.toml
+!sync-server/Cargo.lock
+!sync-server/src

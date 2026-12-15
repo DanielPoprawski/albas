@@ -326,6 +326,54 @@ fn apply_one(conn: &Connection, spec: &Spec, c: &Change) -> rusqlite::Result<boo
     Ok(true)
 }
 
+/// One table's live rows as `(pk, payload)` — what `albas mcp` (`mcp.rs`)
+/// reads through.
+#[cfg(desktop)]
+pub(crate) fn live_rows(
+    conn: &Connection,
+    tbl: &str,
+) -> rusqlite::Result<Vec<(String, serde_json::Value)>> {
+    Ok(collect(conn, i64::MIN)?
+        .into_iter()
+        .filter(|c| c.tbl == tbl && !c.deleted)
+        .map(|c| (c.pk, c.payload))
+        .collect())
+}
+
+/// A local edit from `albas mcp`, written as if it had arrived by sync: the
+/// stamp is now (or just past the stored row's, should a device with a fast
+/// clock have written it), so it wins here and the next sync pushes it.
+#[cfg(desktop)]
+pub(crate) fn put_row(
+    conn: &Connection,
+    tbl: &str,
+    pk: &str,
+    payload: serde_json::Value,
+    deleted: bool,
+) -> Result<(), String> {
+    let spec = TABLES
+        .iter()
+        .find(|s| s.tbl == tbl)
+        .ok_or("unknown table")?;
+    let prev = collect(conn, i64::MIN)
+        .map_err(db::err)?
+        .into_iter()
+        .find(|c| c.tbl == tbl && c.pk == pk)
+        .map_or(0, |c| c.updated_at + 1);
+    let change = Change {
+        tbl: tbl.into(),
+        pk: pk.into(),
+        payload,
+        updated_at: now_ms().max(prev),
+        deleted,
+        seq: 0,
+    };
+    match apply_one(conn, spec, &change).map_err(db::err)? {
+        true => Ok(()),
+        false => Err(format!("{tbl} row is missing a column")),
+    }
+}
+
 /// Applies the shared stream to the `shared_rows` cache. A grant-revision
 /// change means shares were granted/changed/revoked since our snapshot, so the
 /// cache is wiped first and the server's full snapshot rebuilds it. Returns
@@ -429,6 +477,12 @@ fn merge(tx: &Connection, res: &SyncRes, stored_grant_rev: i64) -> rusqlite::Res
     })
 }
 
+pub(crate) fn sync_url(conn: &Connection) -> String {
+    db::read_setting(conn, URL_SETTING)
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| DEFAULT_URL.to_string())
+}
+
 fn run(db: &Db) -> Result<SyncOutcome, String> {
     // The token lives in the OS keyring (desktop) or a dedicated mobile
     // settings key (see `token_store.rs`), never in this `conn`-scoped read —
@@ -437,9 +491,7 @@ fn run(db: &Db) -> Result<SyncOutcome, String> {
     let token = crate::token_store::get(db).ok_or("No sync token configured.")?;
     let (url, since, push_at, shared_since, grant_rev) = {
         let conn = db.0.lock().map_err(err)?;
-        let url = db::read_setting(&conn, URL_SETTING)
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| DEFAULT_URL.to_string());
+        let url = sync_url(&conn);
         let meta_i64 = |key: &str| {
             db::read_meta(&conn, key)
                 .and_then(|v| v.parse().ok())
@@ -492,14 +544,17 @@ fn run(db: &Db) -> Result<SyncOutcome, String> {
         let mut guard = db.0.lock().map_err(err)?;
         let tx = guard.transaction().map_err(err)?;
         let merged = merge(&tx, &res, grant_rev).map_err(err)?;
-        db::write_meta(&tx, META_PULL_SEQ, &merged.pull_seq.to_string()).map_err(err)?;
-        // `collect` is strictly-newer-than, so a row stamped in the same
-        // millisecond as `cutoff` after the collect must still be caught next
-        // time; storing `cutoff - 1` re-pushes at most one millisecond's rows.
-        db::write_meta(&tx, META_PUSH_AT, &(cutoff - 1).to_string()).map_err(err)?;
-        db::write_meta(&tx, META_SHARED_SEQ, &res.shared_seq.to_string()).map_err(err)?;
-        db::write_meta(&tx, META_GRANT_REV, &res.grant_rev.to_string()).map_err(err)?;
-        db::write_meta(&tx, META_LAST_AT, &stamp.to_string()).map_err(err)?;
+        // `collect` is strictly-newer-than, so storing `cutoff - 1` re-pushes
+        // at most one millisecond's rows if an edit landed during collection.
+        for (key, val) in [
+            (META_PULL_SEQ, merged.pull_seq),
+            (META_PUSH_AT, cutoff - 1),
+            (META_SHARED_SEQ, res.shared_seq),
+            (META_GRANT_REV, res.grant_rev),
+            (META_LAST_AT, stamp),
+        ] {
+            db::write_meta(&tx, key, &val.to_string()).map_err(err)?;
+        }
         tx.commit().map_err(err)?;
         merged
     };
@@ -517,20 +572,17 @@ fn run(db: &Db) -> Result<SyncOutcome, String> {
 pub async fn sync_now(app: tauri::AppHandle) -> Result<SyncOutcome, String> {
     // ureq is blocking and the merge holds the DB lock, so keep both off the
     // async runtime's worker threads — same shape as `fetch_ics`.
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::blocking(move || {
         use tauri::Manager;
         run(&app.state::<Db>())
     })
     .await
-    .map_err(err)?
 }
 
 #[tauri::command]
 pub fn sync_status(db: tauri::State<Db>) -> Result<SyncStatus, String> {
     let conn = db.0.lock().map_err(err)?;
-    let url = db::read_setting(&conn, URL_SETTING)
-        .filter(|s| !s.trim().is_empty())
-        .or_else(|| Some(DEFAULT_URL.to_string()));
+    let url = Some(sync_url(&conn));
     let token = db::read_setting(&conn, crate::token_store::MARKER_SETTING)
         .filter(|s| !s.trim().is_empty());
     Ok(SyncStatus {

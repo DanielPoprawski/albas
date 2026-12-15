@@ -1,0 +1,10 @@
+[package]
+name = "albas-mcp"
+version = "0.1.0"
+edition = "2021"
+description = "Albas's MCP tools over sync payload rows, shared by sync-server and the desktop app"
+publish = false
+
+[dependencies]
+serde_json = "1"
+getrandom = "0.2"

@@ -170,11 +170,34 @@ pub(crate) fn apply_sync(
         }
     }
 
-    // seq stays globally monotonic across accounts; pulls filter by account,
+    let seq = push_changes(tx, account_id, &req.changes)?;
+
+    // The push's last seq is the watermark; a fresh MAX(seq) query would say
+    // the same thing, since nothing else writes inside this transaction.
+    Ok(SyncRes {
+        seq,
+        changes,
+        shared,
+        // The shared snapshot was taken in this same transaction, so the one
+        // watermark covers both streams: any later shared write gets a higher seq.
+        shared_seq: seq,
+        grant_rev: my_rev,
+    })
+}
+
+/// Writes `changes` under last-write-wins and returns the highest `seq` now
+/// in the table. Also how `mcp.rs` writes, so an assistant's edit reaches
+/// devices exactly like another device's push.
+pub(crate) fn push_changes(
+    tx: &Connection,
+    account_id: i64,
+    changes: &[Change],
+) -> rusqlite::Result<i64> {
+    // `seq` stays globally monotonic across accounts; pulls filter by account,
     // so gaps in one account's sequence are harmless.
     let mut seq: i64 = tx.query_row("SELECT COALESCE(MAX(seq), 0) FROM rows", [], |r| r.get(0))?;
 
-    for c in &req.changes {
+    for c in changes {
         let next_seq = seq + 1;
         // The WHERE on DO UPDATE is the last-write-wins rule: an edit older than
         // what we already hold is dropped, and only an accepted write advances `seq`
@@ -203,16 +226,5 @@ pub(crate) fn apply_sync(
             seq = next_seq;
         }
     }
-
-    // The push's last seq is the watermark; a fresh MAX(seq) query would say
-    // the same thing, since nothing else writes inside this transaction.
-    Ok(SyncRes {
-        seq,
-        changes,
-        shared,
-        // The shared snapshot was taken in this same transaction, so the one
-        // watermark covers both streams: any later shared write gets a higher seq.
-        shared_seq: seq,
-        grant_rev: my_rev,
-    })
+    Ok(seq)
 }

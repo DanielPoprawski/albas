@@ -1,4 +1,3 @@
-import { forwardRef } from 'react';
 import { cn, onRowKey } from '@/lib/utils';
 import { Icon } from '../ui/icon';
 
@@ -7,18 +6,23 @@ export const KBD =
 
 /**
  * The closed state: a long, quiet bar in the page header. It never holds
- * focus itself for typing — a click, Enter or Space opens the palette, whose
- * input takes over — but it echoes the live query and its match count so a
- * closed palette isn't a forgotten filter. `compact` (the phone header) is
- * just the icon, in the accent while a query is live; `className` styles it.
+ * focus itself for typing, but echoes the live query and its match count.
  */
-export const PaletteTrigger = forwardRef<
-  HTMLDivElement,
-  { query: string; count: number; onOpen: () => void; compact?: boolean; className?: string }
->(function PaletteTrigger({ query, count, onOpen, compact, className }, ref) {
+export function PaletteTrigger({
+  query,
+  count,
+  onOpen,
+  compact,
+  className,
+}: {
+  query: string;
+  count: number;
+  onOpen: () => void;
+  compact?: boolean;
+  className?: string;
+}) {
   return (
     <div
-      ref={ref}
       role="button"
       tabIndex={0}
       aria-label="Search events, tasks and habits"
@@ -49,4 +53,4 @@ export const PaletteTrigger = forwardRef<
       )}
     </div>
   );
-});
+}

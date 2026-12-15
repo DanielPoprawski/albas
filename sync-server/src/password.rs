@@ -25,12 +25,13 @@
 use argon2::{password_hash::SaltString, Argon2, PasswordHash, PasswordHasher, PasswordVerifier};
 use axum::{extract::State, http::StatusCode, Json};
 use rusqlite::{params, Connection, OptionalExtension};
+use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::Arc;
 
 use crate::auth::{mint_token, Authed};
 use crate::error::{internal, Rejection};
-use crate::{lockout, now_ms, passkey, totp, AppState};
+use crate::{is_unique_violation, lockout, now_ms, passkey, totp, AppState};
 
 const MIN_PASSWORD_LENGTH: usize = 12;
 /// Mirrors `MAX_PASSWORD_LENGTH` in `shared/authRules.ts`. Argon2 hashes the
@@ -45,13 +46,29 @@ const DUMMY_HASH: &str =
 
 const INVALID_LOGIN: &str = "Invalid name or password.";
 
-fn field<'a>(body: &'a Value, name: &str) -> Result<&'a str, Rejection> {
-    body.get(name).and_then(|v| v.as_str()).ok_or_else(|| {
-        (
-            StatusCode::BAD_REQUEST,
-            format!("Missing or invalid '{name}' field."),
-        )
-    })
+#[derive(Deserialize)]
+pub(crate) struct RegisterReq {
+    name: String,
+    password: String,
+    #[serde(default)]
+    invite: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct SetPasswordReq {
+    password: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct LoginReq {
+    name: String,
+    password: String,
+    #[serde(default)]
+    code: Option<String>,
+    // `recoveryCode` is the wire name; `recovery_code` is what older clients sent.
+    #[serde(default, alias = "recovery_code")]
+    recovery_code: Option<String>,
 }
 
 /// Whether this account has a password set. Only ever a boolean — the hash is
@@ -119,37 +136,18 @@ fn verify(password: &str, phc: &str) -> Result<bool, Rejection> {
 /// name sets that account's password instead (the bootstrap path).
 pub(crate) async fn register_password(
     State(state): State<Arc<AppState>>,
-    Json(body): Json<Value>,
+    Json(req): Json<RegisterReq>,
 ) -> Result<Json<Value>, Rejection> {
-    let name = field(&body, "name")?.to_string();
-    let password = field(&body, "password")?.to_string();
-    let invite = body
-        .get("invite")
-        .and_then(|v| v.as_str())
-        .filter(|s| !s.trim().is_empty())
-        .map(str::to_string);
+    let invite = req.invite.filter(|s| !s.trim().is_empty());
     let signups = state.signups;
 
     state
         .db(move |conn| {
-            let password_hash = hash_password(&password)?;
-            let info = passkey::resolve_registration(conn, signups, invite.as_deref(), &name)?;
+            let password_hash = hash_password(&req.password)?;
+            let info = passkey::resolve_registration(conn, signups, invite.as_deref(), &req.name)?;
 
             let tx = conn.transaction().map_err(internal)?;
-            if let Some(invite_id) = info.invite_id {
-                let burned = tx
-                    .execute(
-                        "UPDATE invites SET used_at = ?1 WHERE id = ?2 AND used_at IS NULL",
-                        params![now_ms(), invite_id],
-                    )
-                    .map_err(internal)?;
-                if burned == 0 {
-                    return Err((
-                        StatusCode::GONE,
-                        "This invite has already been used.".into(),
-                    ));
-                }
-            }
+            passkey::burn_invite(&tx, info.invite_id)?;
             let account_id = match info.account_id {
                 Some(id) => {
                     tx.execute(
@@ -164,9 +162,7 @@ pub(crate) async fn register_password(
                     params![info.name, now_ms(), &password_hash],
                 ) {
                     Ok(_) => tx.last_insert_rowid(),
-                    Err(rusqlite::Error::SqliteFailure(e, _))
-                        if e.code == rusqlite::ErrorCode::ConstraintViolation =>
-                    {
+                    Err(e) if is_unique_violation(&e) => {
                         return Err((StatusCode::CONFLICT, "That account name is taken.".into()))
                     }
                     Err(e) => return Err(internal(e)),
@@ -183,12 +179,11 @@ pub(crate) async fn register_password(
 pub(crate) async fn set_password(
     State(state): State<Arc<AppState>>,
     auth: Authed,
-    Json(body): Json<Value>,
+    Json(req): Json<SetPasswordReq>,
 ) -> Result<Json<Value>, Rejection> {
-    let password = field(&body, "password")?.to_string();
     state
         .db(move |conn| {
-            let password_hash = hash_password(&password)?;
+            let password_hash = hash_password(&req.password)?;
             conn.execute(
                 "UPDATE accounts SET password_hash = ?1 WHERE id = ?2",
                 params![&password_hash, auth.account_id],
@@ -232,21 +227,14 @@ pub(crate) async fn clear_password(
 
 pub(crate) async fn login_password(
     State(state): State<Arc<AppState>>,
-    Json(body): Json<Value>,
+    Json(req): Json<LoginReq>,
 ) -> Result<Json<Value>, Rejection> {
-    let name = field(&body, "name")?.to_string();
-    let password = field(&body, "password")?.to_string();
-    let code = body
-        .get("code")
-        .and_then(|v| v.as_str())
-        .map(str::to_string);
-    // `recoveryCode` is the wire name (camelCase like everything else);
-    // `recovery_code` is what clients before 2026-09-15 sent.
-    let recovery_code = body
-        .get("recoveryCode")
-        .or_else(|| body.get("recovery_code"))
-        .and_then(|v| v.as_str())
-        .map(str::to_string);
+    let LoginReq {
+        name,
+        password,
+        code,
+        recovery_code,
+    } = req;
     let kek = state.kek;
 
     state
@@ -376,27 +364,25 @@ mod tests {
         (Arc::new(AppState::for_test(c)), auth)
     }
 
-    fn again(auth: &Authed) -> Authed {
-        Authed {
-            account_id: auth.account_id,
-            token_hash: auth.token_hash.clone(),
-        }
-    }
-
     async fn set(state: &Arc<AppState>, auth: &Authed, password: &str) -> Result<Value, Rejection> {
         set_password(
             State(state.clone()),
-            again(auth),
-            Json(json!({ "password": password })),
+            auth.clone(),
+            Json(SetPasswordReq {
+                password: password.into(),
+            }),
         )
         .await
         .map(|j| j.0)
     }
 
     async fn login(state: &Arc<AppState>, body: Value) -> Result<Value, Rejection> {
-        login_password(State(state.clone()), Json(body))
-            .await
-            .map(|j| j.0)
+        login_password(
+            State(state.clone()),
+            Json(serde_json::from_value(body).unwrap()),
+        )
+        .await
+        .map(|j| j.0)
     }
 
     /// The Account & Sign-in table lists a password only when one exists, so
@@ -406,7 +392,7 @@ mod tests {
     async fn status_reports_whether_a_password_is_set() {
         let (state, auth) = signed_in("alice");
 
-        let before = password_status(State(state.clone()), again(&auth))
+        let before = password_status(State(state.clone()), auth.clone())
             .await
             .unwrap()
             .0;
@@ -414,7 +400,7 @@ mod tests {
 
         set(&state, &auth, "MyVerySecurePassword123").await.unwrap();
 
-        let after = password_status(State(state.clone()), again(&auth))
+        let after = password_status(State(state.clone()), auth.clone())
             .await
             .unwrap()
             .0;
@@ -469,7 +455,7 @@ mod tests {
         let (state, auth) = signed_in("charlie");
         set(&state, &auth, "MyPassword123").await.unwrap();
 
-        let (status, msg) = clear_password(State(state.clone()), again(&auth))
+        let (status, msg) = clear_password(State(state.clone()), auth.clone())
             .await
             .unwrap_err();
         assert_eq!(status, StatusCode::CONFLICT);
@@ -484,7 +470,7 @@ mod tests {
             add_passkey(&c, auth.account_id, "cred-1");
         }
         set(&state, &auth, "MyPassword123").await.unwrap();
-        assert!(clear_password(State(state.clone()), again(&auth))
+        assert!(clear_password(State(state.clone()), auth.clone())
             .await
             .is_ok());
     }
@@ -504,10 +490,13 @@ mod tests {
     async fn register_then_login_round_trip_and_duplicate_name_conflicts() {
         let state = Arc::new(AppState::for_test(crate::schema::test_db(None)));
         let body = json!({ "name": "bob", "password": "CorrectHorseBattery1" });
-        let created = register_password(State(state.clone()), Json(body.clone()))
-            .await
-            .unwrap()
-            .0;
+        let created = register_password(
+            State(state.clone()),
+            Json(serde_json::from_value(body.clone()).unwrap()),
+        )
+        .await
+        .unwrap()
+        .0;
         assert_eq!(created["name"], "bob");
         let token = created["token"].as_str().unwrap().to_string();
         {
@@ -515,7 +504,11 @@ mod tests {
             assert!(account_for(&c, &headers_for(&token)).is_some());
         }
 
-        let again = register_password(State(state.clone()), Json(body)).await;
+        let again = register_password(
+            State(state.clone()),
+            Json(serde_json::from_value(body).unwrap()),
+        )
+        .await;
         assert_eq!(again.unwrap_err().0, StatusCode::CONFLICT);
 
         let login_res = login(
@@ -536,7 +529,7 @@ mod tests {
 
         let short = register_password(
             State(state),
-            Json(json!({ "name": "carol", "password": "short" })),
+            Json(serde_json::from_value(json!({ "name": "carol", "password": "short" })).unwrap()),
         )
         .await;
         assert_eq!(short.unwrap_err().0, StatusCode::UNPROCESSABLE_ENTITY);

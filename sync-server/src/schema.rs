@@ -40,7 +40,10 @@ CREATE TABLE IF NOT EXISTS tokens (
   -- before these columns get them from `ensure_token_columns`, backfilled to
   -- 0 = expired.
   expires_at   INTEGER NOT NULL DEFAULT 0,
-  last_used_at INTEGER NOT NULL DEFAULT 0
+  last_used_at INTEGER NOT NULL DEFAULT 0,
+  -- '' = a device session, good on every route; 'mcp' = minted by the OAuth
+  -- flow for an AI assistant, good on `/mcp` only (`auth::account_for_token`).
+  scope        TEXT    NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS passkeys (
   id           INTEGER PRIMARY KEY,
@@ -118,6 +121,14 @@ CREATE TABLE IF NOT EXISTS recovery_codes (
   used_at    INTEGER
 );
 CREATE INDEX IF NOT EXISTS recovery_codes_account ON recovery_codes(account_id);
+-- MCP clients that registered themselves (`oauth.rs`, RFC 7591). Public
+-- clients: no secret, PKCE instead. `redirect_uris` is a JSON array.
+CREATE TABLE IF NOT EXISTS oauth_clients (
+  id            TEXT    PRIMARY KEY,
+  name          TEXT    NOT NULL,
+  redirect_uris TEXT    NOT NULL,
+  created_at    INTEGER NOT NULL
+);
 ";
 
 /// The account every pre-account database's rows are assigned to, and the one
@@ -298,6 +309,7 @@ fn upgrade(
     )?;
     ensure_column(&tx, "accounts", "google_email", "TEXT")?;
     ensure_column(&tx, "passkeys", "label", "TEXT")?;
+    ensure_column(&tx, "tokens", "scope", "TEXT NOT NULL DEFAULT ''")?;
     tx.commit().map_err(|e| e.to_string())
 }
 

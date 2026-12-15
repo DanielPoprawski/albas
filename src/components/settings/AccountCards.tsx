@@ -6,7 +6,7 @@ import { useSettings } from '../../context/SettingsContext';
 import { timeAgo } from '../../dates';
 import type { SyncStatusInfo } from '../../ipc';
 import * as ipc from '../../ipc';
-import { apiBase, apiError, apiRequest, DEFAULT_SYNC_URL } from '../../syncServer';
+import { apiBase, apiJson, DEFAULT_SYNC_URL } from '../../syncServer';
 import { SignedInPanel, SignedOutPanel } from '../auth/CrossDevice';
 import { PasswordForm } from '../auth/PasswordForm';
 import type { useBrowserSignIn, usePasswordSignIn } from '../auth/signInHooks';
@@ -435,11 +435,7 @@ export function SessionsCard({ status, syncToken }: { status: SyncStatusInfo | n
 
   const load = useCallback(async () => {
     try {
-      const res = await apiRequest('GET', '/tokens', undefined, ctx);
-      if (res.status < 200 || res.status >= 300) {
-        throw new Error(apiError(res, "Couldn't load sessions"));
-      }
-      setRows(res.body as TokenRow[]);
+      setRows(await apiJson<TokenRow[]>('GET', '/tokens', "Couldn't load sessions", { fallback: ctx }));
       setError(null);
     } catch (e) {
       setError(errorMessage(e, 'Network error.'));
@@ -453,10 +449,7 @@ export function SessionsCard({ status, syncToken }: { status: SyncStatusInfo | n
   async function revoke(id: number) {
     setBusyId(id);
     try {
-      const res = await apiRequest('DELETE', `/tokens/${id}`, undefined, ctx);
-      if ((res.status < 200 || res.status >= 300) && res.status !== 404) {
-        throw new Error(apiError(res, "Couldn't revoke that session"));
-      }
+      await apiJson('DELETE', `/tokens/${id}`, "Couldn't revoke that session", { fallback: ctx });
       await load();
     } catch (e) {
       setError(errorMessage(e, 'Network error.'));
@@ -468,10 +461,7 @@ export function SessionsCard({ status, syncToken }: { status: SyncStatusInfo | n
   async function revokeOthers() {
     setBusyId('all');
     try {
-      const res = await apiRequest('DELETE', '/tokens', undefined, ctx);
-      if (res.status < 200 || res.status >= 300) {
-        throw new Error(apiError(res, "Couldn't sign out other devices"));
-      }
+      await apiJson('DELETE', '/tokens', "Couldn't sign out other devices", { fallback: ctx });
       await load();
     } catch (e) {
       setError(errorMessage(e, 'Network error.'));

@@ -12,9 +12,9 @@
  */
 
 import { useState } from 'react';
-import { errorMessage } from '@/lib/utils';
 import { MIN_PASSWORD_LENGTH } from '../../shared/authRules';
-import { apiError, apiRequest } from '../syncServer';
+import { AsyncMessage, useAsyncState } from '../components/settings/shared';
+import { apiError, apiJson, apiRequest } from '../syncServer';
 import type { AuthMethod, AuthMethodContext, AuthMethodRow } from './registry';
 
 async function load(ctx: AuthMethodContext): Promise<AuthMethodRow[]> {
@@ -32,58 +32,39 @@ async function load(ctx: AuthMethodContext): Promise<AuthMethodRow[]> {
 
 function SetPasswordAction({ ctx }: { ctx: AuthMethodContext }) {
   const [password, setPassword] = useState('');
-  const [error, setError] = useState<string | null>(null);
-  const [success, setSuccess] = useState(false);
-  const [loading, setLoading] = useState(false);
+  const { state, setState, run, busy } = useAsyncState();
 
-  async function handleSetPassword() {
-    if (!password || password.length < MIN_PASSWORD_LENGTH) {
-      setError(`Password must be at least ${MIN_PASSWORD_LENGTH} characters long.`);
+  function handleSetPassword(e: React.FormEvent) {
+    e.preventDefault();
+    if (password.length < MIN_PASSWORD_LENGTH) {
+      setState({ kind: 'error', message: `Password must be at least ${MIN_PASSWORD_LENGTH} characters long.` });
       return;
     }
-
-    setLoading(true);
-    setError(null);
-    setSuccess(false);
-
-    try {
-      const res = await apiRequest('PUT', '/password', { password }, ctx);
-      if (res.status < 200 || res.status >= 300) {
-        setError(apiError(res, 'Failed to set password'));
-        return;
-      }
-
-      setSuccess(true);
+    void run('Setting…', async () => {
+      await apiJson('PUT', '/password', 'Failed to set password', { body: { password }, fallback: ctx });
       setPassword('');
       ctx.refresh();
-    } catch (e) {
-      setError(errorMessage(e, 'Network error.'));
-    } finally {
-      setLoading(false);
-    }
+      return 'Password set successfully.';
+    });
   }
 
   return (
-    <div>
-      <input
-        type="password"
-        className="field-input max-w-[12.5rem]"
-        placeholder={`New password (min ${MIN_PASSWORD_LENGTH} chars)`}
-        value={password}
-        onChange={(e) => setPassword(e.target.value)}
-        disabled={!ctx.token || loading}
-      />
-      <button
-        type="button"
-        className="button-primary"
-        onClick={() => void handleSetPassword()}
-        disabled={!ctx.token || !password || loading}
-      >
-        {loading ? 'Setting...' : 'Set Password'}
-      </button>
-      {error && <p className="setting-desc">{error}</p>}
-      {success && <p className="setting-desc">Password set successfully.</p>}
-    </div>
+    <form onSubmit={handleSetPassword} className="flex flex-col items-start gap-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <input
+          type="password"
+          className="field-input max-w-[12.5rem]"
+          placeholder={`New password (min ${MIN_PASSWORD_LENGTH} chars)`}
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          disabled={!ctx.token || busy}
+        />
+        <button type="submit" className="button-primary" disabled={!ctx.token || !password || busy}>
+          {busy ? 'Setting...' : 'Set Password'}
+        </button>
+      </div>
+      <AsyncMessage state={state} />
+    </form>
   );
 }
 

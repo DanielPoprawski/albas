@@ -94,7 +94,7 @@ export function useSearchState(page: SearchPage) {
     return out;
   }, [selected, itemByKey]);
 
-  const bulk = useBulkActions(selectedItems);
+  const bulk = useBulkActions(useMemo(() => selectedItems.map((i) => i.seed), [selectedItems]));
   const { notice } = bulk;
 
   const missingCount = useMemo(() => {

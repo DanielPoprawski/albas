@@ -23,6 +23,9 @@ async function proxyToSyncServer(req: Request): Promise<Response> {
 const server = serve({
   routes: {
     '/api/*': proxyToSyncServer,
+    // OAuth discovery for MCP clients lives at the root, unprefixed (nginx
+    // proxies it the same way); the path passes through untouched.
+    '/.well-known/*': proxyToSyncServer,
 
     // Public site: splash, login, register, offline-info. All served the same
     // shell; App.tsx picks the screen from the pathname.

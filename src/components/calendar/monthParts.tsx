@@ -89,6 +89,100 @@ function useChipCapacity(total: number, moreInline: boolean) {
   return { ref, shown };
 }
 
+/** Shared inline content for an occurrence pill/chip/block: checkbox, icon, optional time, and title. */
+export function OccurrenceBody({
+  occ,
+  done,
+  showTime,
+  onToggle,
+  titleClassName,
+}: {
+  occ: Occurrence;
+  done: boolean;
+  showTime?: boolean;
+  onToggle: (o: Occurrence) => void;
+  titleClassName?: string;
+}) {
+  const { iconOf } = useApp();
+  const icon = iconOf(occ.seed);
+  return (
+    <>
+      {occ.seed.track && !occ.seed.sharedBy && (
+        <Icon
+          name={done ? 'check_box' : 'check_box_outline_blank'}
+          size="micro"
+          className="cursor-pointer"
+          onClick={(e) => {
+            e.stopPropagation();
+            onToggle(occ);
+          }}
+        />
+      )}
+      {icon && <Icon name={icon} size="micro" />}
+      {/* IMPORTANT: Never truncate the titles */}
+      <span className={cn('min-w-0', titleClassName)}>
+        {showTime && occ.seed.time && <span className="font-normal opacity-70">{shortTime(occ.seed.time)} </span>}
+        {seedTitle(occ.seed)}
+      </span>
+    </>
+  );
+}
+
+/** Shared spanning bar rendering for `BarsOverlay` and `WeekView`'s `AllDaySection`. */
+export function SpanBars({
+  lanes,
+  rowOffset = 0,
+  barClassName,
+  startClassName,
+  endClassName,
+  dimAt,
+  onEdit,
+}: {
+  lanes: { seg: WeekRow['barLanes'][number]['seg']; lane: number }[];
+  rowOffset?: number;
+  barClassName?: string;
+  startClassName?: string;
+  endClassName?: string;
+  dimAt?: (seg: WeekRow['barLanes'][number]['seg']) => number;
+  onEdit: (o: Occurrence) => void;
+}) {
+  const { colorOf, iconOf } = useApp();
+  return (
+    <>
+      {lanes.map(({ seg, lane }) => {
+        const icon = seg.startsHere ? iconOf(seg.item.seed) : null;
+        const opacity = (sharedOpacity(seg.item.seed) ?? 1) * (dimAt ? dimAt(seg) : 1);
+        return (
+          <div
+            key={seg.item.key}
+            onClick={(e) => {
+              e.stopPropagation();
+              onEdit(seg.item);
+            }}
+            title={sharedTitleAttr(seg.item.seed)}
+            className={cn(
+              'cursor-pointer flex items-center gap-1 text-xs overflow-hidden whitespace-nowrap hover:opacity-90 hover:shadow-pop h-lane-h leading-(--spacing-lane-h) mb-0.5 text-on-accent',
+              barClassName,
+              COLOR_CLASSES[colorOf(seg.item.seed)].bg,
+              seg.startsHere && startClassName,
+              seg.endsHere && endClassName,
+            )}
+            // dynamic: grid placement, dimmed when shared or elapsed
+            style={{
+              gridColumn: `${seg.startCol} / span ${seg.span}`,
+              gridRow: rowOffset + lane + 1,
+              opacity: opacity === 1 ? undefined : opacity,
+            }}
+          >
+            {icon && <Icon name={icon} size="micro" />}
+            {seg.startsHere ? seedTitle(seg.item.seed) : '…'}
+          </div>
+        );
+      })}
+    </>
+  );
+}
+
 /** One day of the month grid: the cell body both layouts draw. */
 export function MonthCell({
   cell,
@@ -110,7 +204,7 @@ export function MonthCell({
   onEdit: (o: Occurrence) => void;
   onToggle: (o: Occurrence) => void;
 }) {
-  const { colorOf, iconOf } = useApp();
+  const { colorOf } = useApp();
   const v = CELL_VARIANTS[variant];
   const dim = dimCell(cell);
   const { ref: chipsRef, shown } = useChipCapacity(cell.pills.length, v.moreInline);
@@ -119,7 +213,6 @@ export function MonthCell({
   const chip = (o: Occurrence): ReactNode => {
     const c = COLOR_CLASSES[colorOf(o.seed)];
     const done = !!o.seed.track && occDone(o);
-    const icon = iconOf(o.seed);
     return (
       <div
         key={o.key}
@@ -139,23 +232,7 @@ export function MonthCell({
           done && 'line-through opacity-50',
         )}
       >
-        {o.seed.track && !o.seed.sharedBy && (
-          <Icon
-            name={done ? 'check_box' : 'check_box_outline_blank'}
-            size="micro"
-            className="cursor-pointer"
-            onClick={(e) => {
-              e.stopPropagation();
-              onToggle(o);
-            }}
-          />
-        )}
-        {icon && <Icon name={icon} size="micro" />}
-        {/* IMPORTANT: Never truncate the titles */}
-        <span className="min-w-0">
-          {v.time && o.seed.time && <span className="font-normal opacity-70">{shortTime(o.seed.time)} </span>}
-          {seedTitle(o.seed)}
-        </span>
+        <OccurrenceBody occ={o} done={done} showTime={v.time} onToggle={onToggle} />
       </div>
     );
   };
@@ -313,44 +390,18 @@ export function BarsOverlay({
   variant: MonthCellVariant;
   onEdit: (o: Occurrence) => void;
 }) {
-  const { colorOf, iconOf } = useApp();
   const v = CELL_VARIANTS[variant];
   if (week.barLanes.length === 0) return null;
   return (
     <div className={cn('absolute left-0 right-0 grid grid-cols-7 auto-rows-min pointer-events-none', v.barTop)}>
-      {week.barLanes.map(({ seg, lane }) => {
-        // Multiplied, not a separate `opacity-50` class — an inline `style`
-        // always wins over a class, so a shared seed's own opacity would
-        // silently swallow the dim.
-        const dimFactor = week.days.slice(seg.startCol - 1, seg.startCol - 1 + seg.span).every(dimCell) ? 0.5 : 1;
-        const icon = seg.startsHere ? iconOf(seg.item.seed) : null;
-        return (
-          <div
-            key={seg.item.key}
-            onClick={(e) => {
-              e.stopPropagation();
-              onEdit(seg.item);
-            }}
-            title={sharedTitleAttr(seg.item.seed)}
-            className={cn(
-              'pointer-events-auto cursor-pointer flex items-center gap-1 text-xs overflow-hidden whitespace-nowrap hover:opacity-90 hover:shadow-pop h-lane-h leading-(--spacing-lane-h) mb-0.5 text-on-accent',
-              v.bar,
-              COLOR_CLASSES[colorOf(seg.item.seed)].bg,
-              seg.startsHere && v.barStart,
-              seg.endsHere && v.barEnd,
-            )}
-            // dynamic: grid placement, dimmed when shared or elapsed
-            style={{
-              gridColumn: `${seg.startCol} / span ${seg.span}`,
-              gridRow: lane + 1,
-              opacity: (sharedOpacity(seg.item.seed) ?? 1) * dimFactor,
-            }}
-          >
-            {icon && <Icon name={icon} size="micro" />}
-            {seg.startsHere ? seedTitle(seg.item.seed) : '…'}
-          </div>
-        );
-      })}
+      <SpanBars
+        lanes={week.barLanes}
+        barClassName={cn('pointer-events-auto', v.bar)}
+        startClassName={v.barStart}
+        endClassName={v.barEnd}
+        dimAt={(seg) => (week.days.slice(seg.startCol - 1, seg.startCol - 1 + seg.span).every(dimCell) ? 0.5 : 1)}
+        onEdit={onEdit}
+      />
     </div>
   );
 }
