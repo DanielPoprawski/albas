@@ -11,7 +11,7 @@
 set -euo pipefail
 
 # user@host of the deploy target; kept out of the repo. Same variable admin.sh reads.
-DEPLOY_HOST=daniel@ssh.danni-dev.com
+DEPLOY_HOST=tatooine
 DEPLOY=1
 [[ "${1:-}" == "--build-only" ]] && DEPLOY=0
 
@@ -63,6 +63,9 @@ SSH_OPTS=(-o ControlMaster=auto -o "ControlPath=$HOME/.ssh/albas-publish-%r@%h" 
 [[ -n "$DEPLOY_HOST" ]] || { echo "set ALBAS_DEPLOY_HOST=user@host (or pass --build-only)" >&2; exit 1; }
 echo "Deploying to $DEPLOY_HOST (SSH may prompt for your passkey)"
 rsync -az --delete -e "ssh ${SSH_OPTS[*]}" ../web/dist/ "$DEPLOY_HOST:albas-sync/web/"
+# Same for the nginx config: conf.d/albas.conf is the live copy of tls.conf.
+# The previous one is kept as albas.conf.prev (conf.d only loads *.conf).
+rsync -az --backup --suffix=.prev -e "ssh ${SSH_OPTS[*]}" nginx/tls.conf "$DEPLOY_HOST:albas-sync/nginx/conf.d/albas.conf"
 
 # The stack runs as an overlay (docker-compose.yml + docker-compose.nginx.yml) —
 # both -f flags are required, `up -d` with only the base file would drop nginx.
@@ -71,6 +74,7 @@ set -euo pipefail
 cd ~/albas-sync
 docker compose -f docker-compose.yml -f docker-compose.nginx.yml pull albas-sync
 docker compose -f docker-compose.yml -f docker-compose.nginx.yml up -d
+docker compose -f docker-compose.yml -f docker-compose.nginx.yml exec -T nginx sh -c 'nginx -t && nginx -s reload'
 docker image prune -f >/dev/null
 REMOTE
 

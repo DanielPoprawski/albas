@@ -115,22 +115,25 @@ export function HabitRow({
           />
         </button>
 
-        <span className="flex min-w-0 flex-1 items-center gap-2">
-          {icon ? (
-            <Icon name={icon} size="micro" className={COLOR_CLASSES[color].text} />
-          ) : (
-            <Dot color={color} size={10} />
-          )}
-          <span className="font-heading text-sm font-bold text-ink truncate">{seed.title}</span>
-        </span>
+        {/* Phones stack the week under the title so the title keeps the row's width. */}
+        <div className="flex min-w-0 flex-1 items-center gap-3 max-md:flex-col max-md:items-stretch max-md:gap-1">
+          <span className="flex min-w-0 flex-1 items-center gap-2">
+            {icon ? (
+              <Icon name={icon} size="micro" className={COLOR_CLASSES[color].text} />
+            ) : (
+              <Dot color={color} size={10} />
+            )}
+            <span className="font-heading text-sm font-bold text-ink truncate">{seed.title}</span>
+          </span>
 
-        <HabitStrip
-          seed={seed}
-          cells={cells}
-          color={color}
-          cellClass={dense ? 'size-3.5' : 'size-4'}
-          className="shrink-0"
-        />
+          <HabitStrip
+            seed={seed}
+            cells={cells}
+            color={color}
+            cellClass={dense ? 'size-3.5' : 'size-4'}
+            className="shrink-0"
+          />
+        </div>
 
         {!dense && (
           <button
